@@ -47,6 +47,9 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 - CI mirrors every data commit to Gitee and verifies both SHAs with `ls-remote`; tags are aligned too.
 - **Release pages sync automatically** via `sync-gitee-release.yml`; same-version republication uses
   `force_assets=true`.
+- 30 Nov addition: the `published` event fires **before assets finish uploading** (v2.0.0.710's first
+  automatic sync received only the auto source archives), so the workflow now waits until the asset count
+  has been stable for 20 seconds before downloading.
 
 ### 6. Known gaps
 - The 2026-10-22 … 11-06 history hole was backfilled from Space-Track; earlier data is outside the shards.

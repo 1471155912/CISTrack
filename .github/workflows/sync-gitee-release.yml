@@ -50,6 +50,31 @@ jobs:
         with:
           node-version: '20'
 
+      - name: 等待附件就绪（发布事件早于附件上传）
+        # ★ 2026-11-30 实测：`gh release create`/网页发布都是**先建发行、后传附件**，
+        #   而 `release: published` 事件在"建好"那一刻就发出去了 —— 本工作流于是只看到 0 个附件，
+        #   Gitee 上就只有自动源码包、没有我们的 html/zip（v2.0.0.710 首次自动同步就是这样）。
+        #   这里等附件数量"稳定 20 秒不再变化"再继续；最多等 120 秒。
+        #   没有附件的发行（只发说明）也会走完这 20 秒，不会卡死。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_IN: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAG_IN:-}" ]; then TAG="$TAG_IN"
+          elif [ -n "${{ github.event.release.tag_name }}" ]; then TAG="${{ github.event.release.tag_name }}"
+          else TAG=$(gh release view --json tagName -q .tagName); fi
+          n_prev=-1; stable=0
+          for i in $(seq 1 12); do
+            n=$(gh release view "$TAG" --json assets -q '.assets | length')
+            echo "第 ${i} 次检查：附件 ${n} 个"
+            if [ "$n" = "$n_prev" ]; then stable=$((stable+1)); else stable=0; fi
+            [ "$stable" -ge 2 ] && break
+            n_prev=$n
+            sleep 10
+          done
+          echo "继续时附件数：$n_prev"
+
       - name: 取发行信息（标题 / 正文 / 附件）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
