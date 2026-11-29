@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+/**
+ * 守卫写法巡检（guard_lint）
+ *
+ * 为什么需要它：CISTrack 的冒烟断言里，"把上游当下的数据长相写成期望"这一类错误反复发生 ——
+ *   2026-11-07 写死星名（更新链停摆 15 天）
+ *   2026-11-20 写死"新 8 颗是空格分隔"（红 3 次）
+ *   2026-11-22 写死"必须有 5 颗 OBJECT 形态"（红 9 次）
+ *   2026-11-29 它爆了
+ * 每次都是"人肉记得别这么写"，而人（和模型）会忘。这个脚本把那条规矩变成机器检查。
+ *
+ * 巡检三类写法（都是"上游正常演进时会自然变化"的东西）：
+ *   R1 对**数据计数器**用绝对阈值：`nObj >= 5` / `sim.after.geo === 3` / `onLayer.length >= 200`
+ *      —— 允许 0 / 1（那是"存在性检查"，不是快照）。
+ *   R2 把**名字字面量**当期望：`shortName(x) === 'XGQ02A'` / `zhName(x) === '…27组A星'`
+ *   R3 对**体积**用硬上限：`rawSrc.length < 800000`
+ *
+ * 确有必要时，在**同一行**末尾写 `// guard-ok: 理由` 予以豁免（理由会被一起打印，便于复审）。
+ *   只认同行：换行重写表达式时豁免会自动失效，避免"上一行的豁免被继承下来"（实测会漏放回归）。
+ *
+ * 用法：
+ *   node scripts/guard_lint.mjs            # 巡检默认文件集
+ *   node scripts/guard_lint.mjs a.mjs b.mjs
+ *   node scripts/guard_lint.mjs --selftest # 用历史事故样例自测（证明它真的抓得住）
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+
+// 只查"断言文件"：应用代码里出现阈值是正常的（比如视图范围）。
+const DEFAULT_FILES = ['smoke.mjs'].concat(
+  fs.existsSync(path.join(ROOT, 'scripts'))
+    ? fs.readdirSync(path.join(ROOT, 'scripts')).filter((f) => /^e2e_.*\.mjs$/.test(f)).map((f) => 'scripts/' + f)
+    : [],
+);
+
+// 上游数据计数器（名字本身就在说"我在数上游的东西"）
+const COUNTER = /\b(nObj|nDigui|nBat|geo|nGeo|onLayer(?:\.length)?|histIds\.size|orbS\.length|raiS\.length|liveS\.length|labs\.length)\b\s*(>=|<=|===|==|!==|!=|>|<)\s*(\d+)/;
+const SATS_LEN = /\.sats\.length\s*(>=|<=|===|==|!==|!=|>|<)\s*(\d+)/;
+const NAME_EQ = /\b(shortName|zhName|fullName|nameOf|fullNameOf)\s*\([^)]*\)\s*===\s*'/;
+// `s.name === 'string'` 这种是**类型判断**，不是"拿名字当期望"，要排除
+const RAWNAME_EQ = /\bs\.name\s*===\s*'(?!string'|number'|object'|boolean'|undefined'|function')/;
+const SIZE_LIMIT = /\b(rawSrc|rawJson|src)\s*\.length\s*<\s*\d+/;
+
+export function lintText(text, file = '(inline)') {
+  const lines = text.split('\n');
+  const out = [];
+  const waived = [];
+  lines.forEach((ln, i) => {
+    const code = ln.replace(/\/\/.*$/, '');            // 去掉行尾注释再判，避免注释里写着"nObj >= 5"被误抓
+    const prev = (lines[i - 1] || '').replace(/\/\/.*$/, '');
+    // ⚠️ 只认**同一行**的 `// guard-ok`。曾经允许写上一行，结果实测：
+    //   把整行表达式换成有问题的版本后，上一行的豁免还在 → 回归被静默放行（自测当场抓到）。
+    //   同行豁免的好处是"改这一行就会连注释一起改掉"，不会隔代继承。
+    const hasPragma = /guard-ok/.test(ln);
+    let rule = null;
+    let m = null;
+    if ((m = COUNTER.exec(code)) || (m = SATS_LEN.exec(code))) {
+      const n = Number(m[3] !== undefined ? m[3] : m[2]);
+      if (n >= 2) rule = 'R1 数据计数器用绝对阈值';
+    }
+    if (!rule && (NAME_EQ.test(code) || RAWNAME_EQ.test(code))) rule = 'R2 写死名字当期望';
+    if (!rule && SIZE_LIMIT.test(code)) rule = 'R3 体积/长度硬上限';
+    if (!rule) return;
+    const rec = { file, line: i + 1, rule, text: ln.trim().slice(0, 140) };
+    if (hasPragma) waived.push(rec); else out.push(rec);
+  });
+  return { findings: out, waived };
+}
+
+export function lintFiles(files = DEFAULT_FILES, root = ROOT) {
+  const findings = [];
+  const waived = [];
+  let scanned = 0;
+  for (const f of files) {
+    const p = path.isAbsolute(f) ? f : path.join(root, f);
+    if (!fs.existsSync(p)) continue;
+    scanned++;
+    const r = lintText(fs.readFileSync(p, 'utf8'), f);
+    findings.push(...r.findings);
+    waived.push(...r.waived);
+  }
+  return { findings, waived, scanned };
+}
+
+// ---------------------------------------------------------------- 自测
+// 每条样例都是真实事故（或它的变体）。抓不住就等于没做。
+const FIXTURES = [
+  ['R1', "assert('x', bad.length === 0 && nObj >= 5, '');"],
+  ['R1', "assert('x', sim.after.geo === 3 && sim.before.geo === 3, '');"],
+  ['R1', "assert('x', onLayer.length >= 300, '');"],
+  ['R1', "assert('x', RAW.gw.sats.length >= 186, '');"],
+  ['R2', "assert('x', k3.shortName(58425, false) === 'XGQ02A', '');"],
+  ['R2', "assert('x', k3.zhName(100973) === '互联网低轨27组A星', '');"],
+  ['R3', "assert('x', rawSrc.length < 800000, '');"],
+  [null, "assert('x', nObj >= 0 && labs.length > 1, '');"],                 // 存在性检查 → 放过
+  [null, "assert('x', nBat >= Math.ceil((nDigui + nObj) * 0.5), '');"],     // 关系式 → 放过
+  [null, "assert('x', a === b && a >= 1, '');"],                            // 不变量 → 放过
+  [null, "assert('x', nObj >= 2, ''); // guard-ok: 下限地板"],              // 同行豁免 → 放过
+  ['R1', "// guard-ok: 上一行的豁免不算数\nassert('x', nObj >= 2, '');"],   // 隔代豁免 → 必须报
+];
+
+function selftest() {
+  let bad = 0;
+  FIXTURES.forEach(([want, code], i) => {
+    const { findings } = lintText(code);
+    const got = findings.length ? findings[0].rule.slice(0, 2) : null;
+    const ok = got === want;
+    if (!ok) bad++;
+    console.log(`${ok ? 'PASS' : 'FAIL'}  #${i + 1} 期望=${want || '不报'} 实得=${got || '不报'}  ${code.slice(0, 60)}`);
+  });
+  console.log(`\n自测：${FIXTURES.length - bad}/${FIXTURES.length} 通过`);
+  return bad === 0;
+}
+
+// ---------------------------------------------------------------- CLI
+const argv = process.argv.slice(2);
+if (argv.includes('--selftest')) {
+  process.exit(selftest() ? 0 : 1);
+}
+
+const files = argv.filter((a) => !a.startsWith('--'));
+const { findings, waived, scanned } = lintFiles(files.length ? files : DEFAULT_FILES);
+
+for (const w of waived) {
+  console.log(`  ↳ 豁免 ${w.file}:${w.line}（${w.rule}）${w.text}`);
+}
+for (const f of findings) {
+  console.log(`✗ ${f.file}:${f.line}  ${f.rule}\n    ${f.text}`);
+}
+console.log(
+  `\n守卫写法巡检：扫描 ${scanned} 个文件｜违规 ${findings.length} 处｜豁免 ${waived.length} 处`,
+);
+if (findings.length) {
+  console.log('提示：涉及上游数据的断言请改成「出现即正确 / 从数据反推期望 / 不变量」，');
+  console.log('      确有必要保留绝对阈值时，在**同一行**末尾写 `// guard-ok: 理由`。');
+  process.exit(1);
+}

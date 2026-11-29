@@ -41,7 +41,9 @@ import { execFileSync } from 'node:child_process';   // V1.9.4：跑 privacy_che
 //   做**跨端对拍**（两处实现必须逐字段一致；改一处忘另一处在这里就会被抓住）。
 import { climbPhases as nodeClimbPhases } from './scripts/climb.mjs';
 import { checkFormat } from './scripts/format_guard.mjs';   // ★ V1.9.5（H42）：格式变更探测（行为级断言用）
-import { auditLines } from './scripts/audit_assertions.mjs';   // ★ V1.9.5（H29）：断言普查（与人工普查同一份实现）
+import { auditLines } from './scripts/audit_assertions.mjs';
+// ★ 2026-11-29：把「不许把上游数据写成期望」这句规矩做成机器检查（见 scripts/guard_lint.mjs）
+import { lintFiles as lintGuards } from './scripts/guard_lint.mjs';   // ★ V1.9.5（H29）：断言普查（与人工普查同一份实现）
 // ★ V1.9.5（H30①）：CSSI 官方验证用例的派生器 —— smoke 直接调它的 **build()** 现场重算，
 //   再与已提交的 `data/cssi-testcases.json` 逐字节对拍（同一份实现，避免"另写一遍解析"）。
 import { build as buildCssi, serialize as serializeCssi } from './scripts/mk_cssi_vectors.mjs';
@@ -220,6 +222,17 @@ const rawSrc = fs.readFileSync(B + '/build/satdata.json', 'utf8');
 const RAW = w.SATDATA;
 
 console.log('--- 基础 ---');
+// ★★ 2026-11-29：**元守卫** —— 先检查"守卫本身写得对不对"。★★
+//   历史上这类错误反复发生（11-07 停更 15 天、11-20、11-22、11-29 连红 9 次），
+//   根因都是"断言里写死了上游当下的数据长相"。人记不住，就让机器每次跑一遍。
+{
+  const gl = lintGuards(['smoke.mjs'], process.cwd());
+  assert('守卫写法巡检（guard_lint）：冒烟自身 0 处「快照式断言」',
+    gl.findings.length === 0,
+    gl.findings.length
+      ? gl.findings.slice(0, 4).map(f => f.file + ':' + f.line + ' ' + f.rule).join(' | ')
+      : ('扫描 ' + gl.scanned + ' 个文件｜豁免 ' + gl.waived.length + ' 处（均已写理由）'));
+}
 assert('页面无脚本错误', errors.length === 0, errors.slice(0, 3).join(' | ') || 'none');
 assert('卫星表已渲染 9~10 行（按行单元分页）', rows() >= 9 && rows() <= 10, rows());
 // V1.9.1：这两条曾长期停留在 V1.8.0（V1.9.0 发布时漏改）→ 改为**与 app.js 的实际 VERSION 对齐**，
@@ -235,7 +248,7 @@ assert('页脚 B 站链接是橙色主题', /#footLink/.test(tpl) && /#ff8c1a/.t
 console.log('--- 数据层 ---');
 // V1.8.0：TLE 每次刷新都可能多出在轨卫星（186 → 198），把「恰好等于」改成「不少于」，
 //   否则数据一更新守卫就误报。真正的意义是"目录里确实有足量在轨卫星"，用下界表达更准确。
-assert('星网 ≥186 颗 / 千帆 ≥238 颗（TLE 可随刷新增长）', RAW.gw.sats.length >= 186 && RAW.qf.sats.length >= 238,
+assert('星网 ≥186 颗 / 千帆 ≥238 颗（TLE 可随刷新增长）', RAW.gw.sats.length >= 186 && RAW.qf.sats.length >= 238,  // guard-ok: 下限地板 —— 星座只增不减；跌破说明抓取/打包丢了整批（真故障，不是上游演进）
   RAW.gw.sats.length + ' / ' + RAW.qf.sats.length);
 // ★ V1.9.1：这两条**不再写死具体数字** —— 词条计数本来就会随每周发射增长
 //   （2026-10-10 实测：星网从 248 → 257、发射次数 40/41 → 41/42），
@@ -277,7 +290,7 @@ assert('差分还原：每颗星都是两行 69 字符',
 //   几周内必撞，属于"注定会误红"的阈值。硬线放宽到 1.2MB（仍是"暴涨才会红"的量级），
 //   预警线提到 900KB（提前一个版本提醒，而不是等到红）。
 assert('satdata.json 体积 < 1.2MB（180 天兜底窗口固定，不随年数膨胀；超过 900KB 预警）',
-  rawSrc.length < 1200000, Math.round(rawSrc.length / 1024) + 'KB' + (rawSrc.length > 900000 ? '  ⚠ 已过预警线' : ''));
+  rawSrc.length < 1200000, Math.round(rawSrc.length / 1024) + 'KB' + (rawSrc.length > 900000 ? '  ⚠ 已过预警线' : ''));  // guard-ok: 硬上限只抓「体积暴涨」（兜底窗口被改大 / 注入失控），不是对上游数据的快照
 assert('词条链接去重成 urls 数组（links 里存下标）',
   Array.isArray(RAW.urls) && RAW.urls.length > 5 && typeof RAW.gw.links['24240'].r[0].u === 'number');
 assert('试验星批次元数据齐全（23095 / 23212 / 25F05 失败标记）',
@@ -3622,7 +3635,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
         //   连字符形态的解析能力由上面那条**合成用例**（k3.zh）单独保证，不依赖真实数据。
         // ★ 2026-11-29：`nBat >= 150` 也是绝对数（现在 249，看着安全，但星座收缩/台账滞后会撞）。
         //   改成**关系式**：按批次命名的比例 ≥ 50% —— 台账整条断掉时必红，个别批次滞后则不会。
-        bad.length === 0 && nDigui + nObj >= 200 &&
+        bad.length === 0 && nDigui + nObj >= 200 &&  // guard-ok: 总量地板 —— 编目星数只增不减；跌破 200 说明数据源丢了整块
         nBat >= Math.ceil((nDigui + nObj) * 0.5),
         'DIGUI ' + nDigui + ' 颗（其中按批次命名 ' + nBat + '）/ OBJECT ' + nObj + ' 颗；异常 ' + bad.slice(0, 4).join(' ｜ '));
     })();
@@ -4239,7 +4252,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
         const onLayer = orbS.filter(r => typeof r.la === 'number' && Math.abs(r.wk - r.la) <= 30);
         // ★ 2026-11-29：300 是"当时 429 颗在层上"的绝对数；成批爬升时会自然下降。
         //   保留一个**下限地板**（200）就够挡住"整层丢了"这种真故障。
-        return onLayer.length >= 200 && onLayer.every(r => /^\d{4}-\d{2}-\d{2}$/.test(r.od));
+        return onLayer.length >= 200 && onLayer.every(r => /^\d{4}-\d{2}-\d{2}$/.test(r.od));  // guard-ok: 下限地板 —— 在层上不足 200 颗说明分层/判据整块坏了
       })() &&
       // 反例：非 GEO 的 od 必须能在历史里找到"落层"那一点（而不是要求此刻仍在层上）
       odBad.length === 0 &&
@@ -4400,7 +4413,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
       });
       const reallyBad = miss.filter(id => uncovered.indexOf(id) < 0);
       assert('§23.3-a：satdata 编目号与**历史源库**键同源（有源库的批次必须 100% 匹配；无源库的新批次单列）',
-        histIds.size > 100 && reallyBad.length === 0 && uncovered.length <= 20,
+        histIds.size > 100 && reallyBad.length === 0 && uncovered.length <= 20,  // guard-ok: 下限地板 —— 历史库不足 100 颗说明分片整体缺失
         '历史库 ' + histIds.size + ' 颗｜同源缺口 ' + reallyBad.length + ' 颗' +
         (reallyBad.length ? '：' + reallyBad.slice(0, 8).join(',') : '') +
         (uncovered.length ? '｜未覆盖新批次 ' + uncovered.length + ' 颗' : ''));

@@ -84,6 +84,14 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 - Added a **guard-authoring rule** at the top of `smoke.mjs`: any assertion touching upstream data must
   be “presence-conditional / expectation derived from data / invariant”, with parsing ability tested by
   synthetic cases.
+- Enforced by a machine instead of by memory:
+  - new `scripts/guard_lint.mjs` flags R1 "absolute threshold on a data counter", R2 "hard-coded name as
+    expectation", R3 "hard size cap", with a `--selftest` (12 fixtures taken from the historical incidents
+    and their variants, including **negative** cases);
+  - wired into CI **after the commit and the Gitee mirror**, so a red lint run never freezes data;
+  - `smoke.mjs` gained a meta-guard that lints itself first (must be 0 findings), so local runs catch it too;
+  - waivers must sit on the **same line** (`// guard-ok: reason`) — a previous-line waiver was observed to
+    survive a rewritten expression and silently let a regression through.
 
 ## [V2.0.0.631] — 2026-11-07
 
