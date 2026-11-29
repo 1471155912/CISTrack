@@ -68,6 +68,23 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
   on any drawn line, so the check flapped. It now expects the leftmost mark that is actually rendered.
 
 
+### 8. Sweeping out “snapshot-style” guards (2026-11-29, tests only — product unchanged)
+- Trigger: upstream renamed the nine batch-30 satellites from `GUOWANG-30 OBJECT A` to
+  `HULIANWANG DIGUI-NNN`, while the `nObj >= 5` rule added on 11-22 asserted that those five-plus
+  OBJECT-form names *must exist* — i.e. it asserted the current upstream shape. Nine red runs followed
+  (25 Nov 13:48Z → 29 Nov 12:53Z); data was committed and mirrored normally the whole time.
+- All sibling instances removed in one pass:
+  - `nObj >= 5` → deleted (presence-conditional check instead); the hyphen form is now covered by a
+    **synthetic** case;
+  - `nBat >= 150` (absolute) → **ratio** (≥ 50% named by batch);
+  - `GEO === 3` → **unchanged across refresh and ≥ 1** (the real invariant);
+  - hard-coded `XGQ02A` / `G01` → **derived from the display name**;
+  - `satdata < 800KB` (already 659KB) → hard limit 1.2MB, warn at 900KB;
+  - `onLayer > 300` → floor of 200.
+- Added a **guard-authoring rule** at the top of `smoke.mjs`: any assertion touching upstream data must
+  be “presence-conditional / expectation derived from data / invariant”, with parsing ability tested by
+  synthetic cases.
+
 ## [V2.0.0.631] — 2026-11-07
 
 > This release fixes **the update pipeline itself**: the scheduled job had failed 30 times in a row
