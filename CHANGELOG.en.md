@@ -9,6 +9,49 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 > 🌐 [中文](CHANGELOG.md) | **English**
 
 ---
+## [V2.0.0.710] — 2026-11-30
+
+> The version jumps to **.710** as requested. No product behaviour changed since 2.0.0.632;
+> this release is about **pipeline robustness**: a third upstream naming shape, one false-red assertion,
+> and turning "never encode upstream state into an expectation" from a rule of thumb into a **machine check**.
+
+### 1. Third naming shape: `GUOWANG-30 OBJECT A` (22 Nov)
+- Upstream used "hyphen + batch number" for the nine batch-30 satellites while our rule only accepted the
+  space form, so those nine kept raw English names in the Chinese UI (three red runs).
+- All three separators are now accepted (space / hyphen / lowercase); lowercase input is up-cased so names
+  never come out as "互联网30组a星" or `A30a`.
+
+### 2. False-red on the export chart's phase date (22 Nov)
+- The assertion expected `phases.b` (the batch median) while the renderer draws `phases.m`
+  (earliest/latest when the spread exceeds five days) — the median may sit on no line at all.
+- It now expects the leftmost mark actually drawn, and prints every drawn label on failure.
+
+### 3. Sweeping out "snapshot-style" guards (29 Nov)
+- `nObj >= 5`, added on 22 Nov, asserted that five-plus OBJECT-form names *must exist*; after upstream
+  renamed them the run went red nine times in a row.
+- Six siblings fixed in one pass: `nObj>=5` removed, `nBat>=150` → ratio, `GEO===3` → invariant,
+  hard-coded `XGQ02A`/`G01` → derived from the display name, `satdata<800KB` → 1.2MB (warn at 900KB),
+  `onLayer>300` → floor of 200.
+- The naming guard is now a **full scan** of all 560 satellites in both constellations.
+
+### 4. Machine enforcement: `guard_lint` + meta-guard (29–30 Nov)
+- New `scripts/guard_lint.mjs`: R1 absolute threshold on a data counter (including the reversed
+  `5 <= nObj` form), R2 hard-coded name as expectation, R3 hard size cap; `--selftest` now has **14**
+  fixtures (including relational-reversed and stale-waiver negatives).
+- Wired into CI as step 11 (**after commit and mirror**, so a red lint never freezes data), into
+  `smoke.mjs` as a meta-guard, and available as a CLI.
+- Waivers must be on the **same line** (`// guard-ok: reason`); a previous-line waiver was observed to
+  survive a rewritten expression and silently let a regression through.
+
+### 5. Gitee updates together with GitHub (since 18 Nov)
+- CI mirrors every data commit to Gitee and verifies both SHAs with `ls-remote`; tags are aligned too.
+- **Release pages sync automatically** via `sync-gitee-release.yml`; same-version republication uses
+  `force_assets=true`.
+
+### 6. Known gaps
+- The 2026-10-22 … 11-06 history hole was backfilled from Space-Track; earlier data is outside the shards.
+- GitHub's scheduler in this repository runs 5.5–7.5 hours late; that is platform behaviour, not a failure.
+
 
 ## [V2.0.0.632] — 2026-11-12
 
