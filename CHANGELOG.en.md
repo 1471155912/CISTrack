@@ -77,6 +77,18 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
   H11 export phase date. Implementation behaviour stays hard (draws from the published layer, `setLineDash([5,4])`).
 - CI: an `always()` step writes FAIL/WARN into the job summary and, when WARN > 0, opens a `data-warn` Issue
   (or comments on the open one) — signal preserved, late-night emails gone.
+### 11. Net-rise gate for climb marker lines: 10 km (4 Dec 2026)
+- Context: 2 of the 5 "climbing" batches had ≈0 km of real rise (26091; 26260 early on), yet drew marker lines.
+- **Data basis** (full `data/history`, measured 4 Dec):
+  - parked satellites never exceed **1.1 km** of net change; the 12.6 km outlier was a **single bad point**
+    (801.9 → 814.5 → 801.9 the next day);
+  - the slowest real climb, 26260, is **21.5 km** (≈1.8 km/day); the others are 42 / 80 / 126 km.
+  - Hence **10 km**: 9× above the noise floor and half of the slowest real climb — plus it is the *same*
+    10 km boundary the four-state judge already uses ("30-day net rise < 10 km ⇒ in orbit").
+- The rule uses **last − start**, not **max − start**: the latter would treat a one-point spike as a climb.
+- Effect: "climbing" batches in `phases.b` go **5 → 4** (26091 correctly suppressed); 26260 / 26253 / 26243 /
+  26230 remain; the 51 completed batch phases are unaffected.
+- Implemented identically in `app.js` and `scripts/climb.mjs` (covered by the cross-end consistency test).
 
 ## [V2.0.0.632] — 2026-11-12
 

@@ -12623,6 +12623,20 @@ function climbPhases(pts, opt) {
     if (quiet >= END_RUN) { endMs = d[k - END_RUN + 1].ms; break; }
   }
   var res = { kind: endMs === null ? 'raising' : 'done', startMs: startMs, endMs: endMs, thr: thr };
+  // ★★ 2026-12-04：**净抬升闸门**（MIN_RISE = 10 km）★★
+  //   实测依据（data/history 全量，2026-12-04）：
+  //     · 静止星的"净变化"最大 1.1 km；出现过的 12.6 km 是一次**单点坏数据**
+  //       （801.9 → 814.5 → 801.9，第二天就回去了），按"末值 - 起点值"算自然被排除；
+  //     · 真实爬升里最小的批次是 26260（21.5 km，约 1.8 km/天），其余 42 / 80 / 126 km。
+  //   所以取 10 km：比噪声高 9 倍，比最慢的真实爬升低一半 —— 两边都有余量。
+  //   为什么用"末值 - 起点值"而不是"最大值 - 起点值"：后者会把单点毛刺当成爬升（上面那个 12.6）。
+  //   ⚠️ 与 scripts/climb.mjs **必须同口径**（smoke 有跨端对拍）。
+  var MIN_RISE = o.minRise || 10;
+  var vOf = function (ms) { for (var q = 0; q < pts.length; q++) if (pts[q].ms === ms) return pts[q].v; return null; };
+  var v0 = vOf(startMs), vEnd = vOf(endMs === null ? pts[pts.length - 1].ms : endMs);
+  if (v0 === null || vEnd === null || (vEnd - v0) < MIN_RISE) {
+    return decay ? endOnly(thr) : { kind: 'none', startMs: null, endMs: null, thr: thr };
+  }
   // 已再入（H10 ④）：结束线改标**再入日期** —— 由调用方给 decayMs，纯函数不自己猜
   if (o.decayMs && isFinite(o.decayMs)) { res.kind = 'done'; res.endMs = o.decayMs; }
   return res;

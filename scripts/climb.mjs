@@ -115,6 +115,13 @@ export function climbPhases(pts, opt) {
     if (quiet >= END_RUN) { endMs = d[k - END_RUN + 1].ms; break; }
   }
   const res = { kind: endMs === null ? 'raising' : 'done', startMs: startMs, endMs: endMs, thr: thr };
+  // ★★ 2026-12-04：净抬升闸门（MIN_RISE = 10 km）—— 依据与取舍见 app.js 同名处注释 ★★
+  const MIN_RISE = o.minRise || 10;
+  const vOf = (ms) => { for (const p of pts) if (p.ms === ms) return p.v; return null; };
+  const v0 = vOf(startMs), vEnd = vOf(endMs === null ? pts[pts.length - 1].ms : endMs);
+  if (v0 === null || vEnd === null || (vEnd - v0) < MIN_RISE) {
+    return decay ? endOnly(thr) : { kind: 'none', startMs: null, endMs: null, thr: thr };
+  }
   // 已再入（用户口径 ④）：结束线改标**再入日期**
   if (o.decayMs && isFinite(o.decayMs)) { res.kind = 'done'; res.endMs = o.decayMs; }
   return res;
