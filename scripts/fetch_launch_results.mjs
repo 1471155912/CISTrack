@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpRoot } from './tmproot.mjs';
+import { tmpRoot, sweepStale } from './tmproot.mjs';
 import { openBrowser, waitContent } from './cdp.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -29,6 +29,13 @@ const DUMP = process.argv.includes('--dump');
 //   （原来的候选顺序把 TEMP 排在前，而本机 TEMP 在 C 盘 → 浏览器 profile 全落 C 盘，
 //     删除又被 safe-delete 守卫改成"移入回收站"→ 只增不减。）
 const TMPROOT = tmpRoot();
+// ★ 2026-12-04：每次跑之前清掉 3 天前的浏览器 profile 残留（实测本机攒到 2.0GB / 87 个）。
+//   只删 `cistrack-cdp-*` 且只删"早于 3 天"的 —— 正常完成的目录早已被 cleanup 删掉，
+//   留下的都是被中断的，删掉安全；3 天窗口避免误伤同时段另一个正在跑的实例。
+{
+  const swept = sweepStale(['cistrack-cdp-'], 3);
+  if (swept) console.log('清理过期浏览器 profile：' + swept + ' 个');
+}
 
 // 台账里出现过的年份（从 satdata.json 的 launches 键自动推导；读不到就用这份兜底）
 const FALLBACK_YEARS = [2019, 2021, 2023, 2024, 2025, 2026];

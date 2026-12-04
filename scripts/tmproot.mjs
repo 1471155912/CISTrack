@@ -26,6 +26,32 @@ import path from 'node:path';
 
 let cached = null;
 
+/**
+ * 清掉临时根里**过期的** cistrack-* 残留目录（V2.0.0.710 补）。
+ * 为什么需要：`cdp.mjs` 每次启动浏览器都 mkdtemp 一份 profile（约 24MB），只有正常走完
+ * cleanup 才会删；被 Ctrl-C / 崩溃 / 超时打断就留一份。实测 2026-12-04：本机攒了 **87 个 / 2.0GB**。
+ * 取舍：不改成"固定复用一个 profile"（并发/锁风险更大），改为**启动时清扫 3 天前的残留** ——
+ *   正常完成的目录本来就会被 cleanup 删掉，留下的都是"没人再用"的，删掉是安全的。
+ * @param {string[]} prefixes 目录名前缀（如 ['cistrack-cdp-']）
+ * @param {number}   days     只删早于这么多天的（默认 3，避免误删正在跑的兄弟进程）
+ * @returns {number} 删除的目录数
+ */
+export function sweepStale(prefixes, days = 3) {
+  const root = tmpRoot();
+  const cutoff = Date.now() - days * 86400000;
+  let n = 0;
+  try {
+    for (const f of fs.readdirSync(root)) {
+      if (!prefixes.some((x) => f.startsWith(x))) continue;
+      const p = path.join(root, f);
+      try {
+        if (fs.statSync(p).mtimeMs < cutoff) { fs.rmSync(p, { recursive: true, force: true }); n++; }
+      } catch (e) { /* 被占用就跳过，下次再说 */ }
+    }
+  } catch (e) { /* 根目录读不了也不致命 */ }
+  return n;
+}
+
 /** 返回一个**确认可写**的临时根目录（已创建）。结果会缓存，重复调用零开销。 */
 export function tmpRoot() {
   if (cached) return cached;
