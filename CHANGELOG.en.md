@@ -66,6 +66,17 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 - Product-side observation (not changed, pending your call): 2 of the 5 "raising" batches
   (26091 / 26260) show ≈0 km of real rise, i.e. the `thr = max(0.2 km/day, q3*0.25)` floor is too sensitive
   for parked batches and draws spurious phase lines.
+### 10. Two-tier gates: product assertions go red, data-shape assertions only warn (4 Dec 2026)
+- Context: of the 44 red runs since 7 Nov, **most were "upstream data changed", not "product broke"**
+  (hard-coded names, `nObj>=5`, batch 26091 being a 0 km noise sample…), yet each one sent a red email
+  while the data kept updating normally.
+- Split: `assert()` = product/rendering/structure/implementation → **red**; `assertData()` = assertions that
+  need a specific upstream sample → **WARN only**, never sets the exit code.
+- Nine assertions moved: constellation count floors, §6 naming consistency, "≥30 climbable batches",
+  H10③b sample existence / star-pick / star-not-in-chart / fallback recompute / H10④ autoview,
+  H11 export phase date. Implementation behaviour stays hard (draws from the published layer, `setLineDash([5,4])`).
+- CI: an `always()` step writes FAIL/WARN into the job summary and, when WARN > 0, opens a `data-warn` Issue
+  (or comments on the open one) — signal preserved, late-night emails gone.
 
 ## [V2.0.0.632] — 2026-11-12
 

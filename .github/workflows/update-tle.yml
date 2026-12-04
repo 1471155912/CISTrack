@@ -42,6 +42,7 @@ on:
 
 permissions:
   contents: write
+  issues: write        # ★ 2026-12-04：数据形态 WARN 要自动开 Issue 留痕（不靠邮件）
 
 concurrency:
   group: tle-update
@@ -319,6 +320,69 @@ jobs:
           set -o pipefail
           npm ci --no-audit --no-fund --loglevel=error
           node smoke.mjs 2>&1 | tee smoke.log
+
+      - name: 冒烟结果汇总（数据形态 WARN → summary / Issue，不阻断）
+        # ★★ 2026-12-04（两层闸门）★★
+        #   smoke 里的断言分两类：
+        #     · `assert()`     产品/渲染/结构/实现行为 —— 失败 → 红（真缺陷）
+        #     · `assertData()` 依赖"上游恰好有某个样本"的数据形态断言 —— 失败 → 只记 WARN
+        #   这里把 WARN 写到 job summary，并自动开/更新一条 `data-warn` Issue 留痕。
+        #   目的：上游改名/换形态/出现噪声批次时不再半夜发 red 邮件，但**不丢信号**。
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ ! -f smoke.log ]; then
+            echo "无 smoke.log（冒烟未执行，可能更早的步骤已失败）" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          F=$(grep -c '^FAIL ' smoke.log || true)
+          W=$(grep -c '^WARN ' smoke.log || true)
+          F=${F:-0}; W=${W:-0}
+          {
+            echo "## 冒烟结果：FAIL=$F ｜ 数据形态 WARN=$W"
+            echo
+            if [ "$F" -gt 0 ]; then
+              echo '### 失败（产品/结构类，已判红）'
+              echo '```'
+              grep '^FAIL ' smoke.log | head -20
+              echo '```'
+            fi
+            if [ "$W" -gt 0 ]; then
+              echo '### 数据形态告警（不阻断数据更新）'
+              echo '```'
+              grep '^WARN ' smoke.log | head -30
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$W" -gt 0 ]; then
+            gh label create data-warn --color FBCA04 --description "数据形态告警（CI 自动）" >/dev/null 2>&1 || true
+            OPEN=$(gh issue list --label data-warn --state open --limit 1 --json number --jq '.[0].number // ""' 2>/dev/null || true)
+            if [ -z "$OPEN" ]; then
+              {
+                echo "由 CI 自动创建。以下是本次冒烟中的「数据形态」告警：**不阻断数据更新，也不代表产品不可用**。"
+                echo
+                echo '```'
+                grep '^WARN ' smoke.log | head -30
+                echo '```'
+                echo
+                echo "处置：先判断是「上游变了」还是「我们的假设过期了」。后者请按 smoke.mjs 头部「守卫写作规约」改成可判定写法。"
+                echo
+                echo "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              } > /tmp/warn_body.md
+              gh issue create --title "数据形态告警（$(date -u +%Y-%m-%d)）" --label data-warn --body-file /tmp/warn_body.md || true
+            else
+              {
+                echo "又出现数据形态告警（run [${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})）："
+                echo
+                echo '```'
+                grep '^WARN ' smoke.log | head -20
+                echo '```'
+              } > /tmp/warn_comment.md
+              gh issue comment "$OPEN" --body-file /tmp/warn_comment.md || true
+            fi
+          fi
 
       - name: 上传冒烟日志（失败时留证）
         if: failure()
