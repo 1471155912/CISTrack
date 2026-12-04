@@ -55,6 +55,17 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 - The 2026-10-22 … 11-06 history hole was backfilled from Space-Track; earlier data is outside the shards.
 - GitHub's scheduler in this repository runs 5.5–7.5 hours late; that is platform behaviour, not a failure.
 
+### 9. Samples are chosen by reproducibility (4 Dec 2026, tests only)
+- The two reds on 3–4 Dec came from `H10③b published-layer-missing → recompute`, returning null.
+  The sample picked was **26091** (four satellites flat at 508 km, **0.0 km** total rise): the published
+  layer recorded a "climb start" from a 0.2 km/day wobble, while the packaged shards are **weekly samples**
+  that cannot reproduce it.
+- The fallback was not broken; the test was validating a code path with a noise sample. It now tries every
+  candidate (delete → recompute → restore) and uses the first one that yields a non-null phase, reporting
+  how many were tried and which were unreproducible.
+- Product-side observation (not changed, pending your call): 2 of the 5 "raising" batches
+  (26091 / 26260) show ≈0 km of real rise, i.e. the `thr = max(0.2 km/day, q3*0.25)` floor is too sensitive
+  for parked batches and draws spurious phase lines.
 
 ## [V2.0.0.632] — 2026-11-12
 

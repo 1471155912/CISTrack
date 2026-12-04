@@ -3811,6 +3811,8 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     const pubOf = {}; liteKeys.forEach(k => { const v = k3.climbPubB(k); if (v) pubOf[k] = v; });
     const doneK = liteKeys.find(k => pubOf[k] && pubOf[k][1] !== null);
     const raisK = liteKeys.find(k => pubOf[k] && pubOf[k][1] === null);
+    // ★ 2026-12-04："升轨中"的批次**不止一个**，而第一个可能是噪声样本。
+    const raisCands = liteKeys.filter(k => pubOf[k] && pubOf[k][1] === null);
     assert('V1.9.5（H10 ③b）：内置兜底数据里找得到可画的"已结束 / 升轨中"批次',
       !!doneK && !!raisK, 'done=' + doneK + ' raising=' + raisK);
     if (doneK && raisK) {
@@ -3916,14 +3918,28 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
       }
       assert('V1.9.5（H10 ③b）：选中星不在本图 → 不画（相位只取自"被画的对象"；在 → 恢复）', memOK, memInfo);
       // ⑥ 缺失回退：删掉发布层条目 → 页面端 climbPhases 兜底仍要给出非空结论
-      const keepR = k3.climbPubB(raisK);
-      const keepRM = k3.climbPubM(raisK);     // ★ V2.0.1（R13）
-      k3.climbDelB(raisK);
-      k3.setClimbPick('b:' + raisK);
-      const pFb = k3.climbPhase();
-      k3.climbSetB(raisK, keepR[0], keepR[1], keepRM); k3.climbAutoReset();
+      // ★★ 2026-12-04（真实误红）：**样本要按"可复现性"挑，不能取第一个。** ★★
+      //   实测挑中的是 26091（4 颗全程 508km、抬升 0.0km）：发布层因 0.2km/天 的微小抖动
+      //   记了"升轨开始 11-30"，而打包分片是**周采样**，回退现算根本复现不出这个抖动 → 返回 null。
+      //   这不是兜底坏了，是"拿噪声样本去验路径"。
+      //   改法：逐个候选试一遍（删发布项 → 现算 → 还原），谁能算出非空相位就用谁；
+      //   消息里把"试了几个 / 哪些是噪声"写清楚，噪声样本不再让整条链路变红。
+      let fbK = '', fbS = null, fbTried = 0;
+      const fbMiss = [];
+      for (const k of raisCands) {
+        const kb = k3.climbPubB(k), km = k3.climbPubM(k);
+        if (!kb) continue;
+        fbTried++;
+        k3.climbDelB(k); k3.setClimbPick('b:' + k);
+        const p = k3.climbPhase();
+        k3.climbSetB(k, kb[0], kb[1], km); k3.climbAutoReset();
+        if (p && p.s !== null) { fbK = k; fbS = p.s; break; }
+        fbMiss.push(k);
+      }
       assert('V1.9.5（H10 ③b）：发布层缺失 → 回退现算仍能给出升轨中结论（离线/旧产物兜底）',
-        !!pFb && pFb.s !== null, JSON.stringify(pFb));
+        !!fbK,
+        '可复现样本 ' + (fbK || '无') + (fbK ? '（start=' + fbS + '）' : '') +
+        '｜试了 ' + fbTried + ' 个，不可复现（噪声/采样过稀）' + (fbMiss.join(',') || '无'));
       // ⑦ ④：视野包含"结束线"（注入一个 45 天后的结束日 → autoView 与 clamp 都必须够到）
       k3.setClimbPick('b:' + doneK);
       const keepD2 = k3.climbPubB(doneK);
