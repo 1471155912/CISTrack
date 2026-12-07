@@ -89,6 +89,20 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 - Effect: "climbing" batches in `phases.b` go **5 → 4** (26091 correctly suppressed); 26260 / 26253 / 26243 /
   26230 remain; the 51 completed batch phases are unaffected.
 - Implemented identically in `app.js` and `scripts/climb.mjs` (covered by the cross-end consistency test).
+### 12. The mirror no longer force-drops commits; Gitee gets a single writer (7 Dec 2026)
+- Incident: the 7 Dec run failed on **step 10 (mirror)**. Gitee held two wiki commits GitHub did not have
+  (`a424e7f` / `1259949`); the old script **force-pushed unconditionally** and dropped them. The following
+  `ls-remote` check then hit Gitee's `Connection reset by peer`, and `set -e` turned that into a red run.
+- Both halves fixed:
+  1. **Never delete someone else's commits**: on non-fast-forward, list `SRC..gitee/main` first. Non-empty →
+     **refuse to force and fail with instructions**; only a pure "behind" state may be force-pushed.
+  2. **Read-back no longer fails the run**: a push that exits 0 did happen; `ls-remote` is only the final
+     confirmation, so a read failure degrades to `::warning::` and the next run re-aligns.
+- **The real cause was "two writers"**: the local `origin` had GitHub + Gitee push URLs, so a half-failed
+  local wiki push could leave Gitee ahead. The Gitee push URL is now **removed locally** — Gitee is written
+  only by CI (data/tags) and the release workflow, so "Gitee has commits GitHub lacks" cannot recur.
+- Note: the two dropped commits held an older wiki snapshot (00:08 vs 12:23), so no real data was lost;
+  they still exist as dangling objects in the local clone.
 
 ## [V2.0.0.632] — 2026-11-12
 

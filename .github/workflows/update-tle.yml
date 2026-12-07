@@ -271,10 +271,20 @@ jobs:
             sleep 5
           done
           if [ "$ok" != "1" ]; then
-            echo "非快进或网络失败 —— 先列出**只存在于 Gitee** 的提交（下面这些会被强推丢弃）："
+            echo "非快进或网络失败 —— 检查 Gitee 是否**领先**（有 GitHub 没有的提交）："
             git fetch --no-tags gitee "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/gitee/${GITHUB_REF_NAME}" || true
-            git log --oneline "${SRC}..refs/remotes/gitee/${GITHUB_REF_NAME}" | head -20 || true
-            echo "以 GitHub 为准强推（Gitee 是镜像，历史以 GitHub 为准）"
+            ONLY=$(git log --oneline "${SRC}..refs/remotes/gitee/${GITHUB_REF_NAME}" | head -20 || true)
+            if [ -n "$ONLY" ]; then
+              # ★★ 2026-12-07（真实事故）：这里原来**无条件强推**，把 Gitee 上两个 wiki 提交直接丢掉了。
+              #   虽然那两次的内容比 GitHub 旧（12-07 00:08 vs 12:23）不算真损失，但机制是错的：
+              #   **镜像绝不能为了"看起来对齐"而删除别人的提交**。
+              echo "::error::Gitee 上有 ${GITHUB_REF_NAME} 的独有提交，拒绝强推（会丢数据）："
+              echo "$ONLY"
+              echo "处置：把 Gitee 的提交合回 GitHub（本机 git fetch gitee && git merge gitee/main）后再跑；"
+              echo "      若确认可丢弃，请手动处理（不要靠这条流水线）。"
+              exit 1
+            fi
+            echo "Gitee 无独有提交（纯落后）→ 强推到同一提交"
             git push --force gitee "${SRC}:refs/heads/${GITHUB_REF_NAME}"
           fi
           # 标签也顺手对齐：发版时才新增，但每个 run 互相对一次，
@@ -282,14 +292,25 @@ jobs:
           git push --force gitee --tags
 
           LOCAL=$(git rev-parse "$SRC")
-          REMOTE=$(git ls-remote gitee "refs/heads/${GITHUB_REF_NAME}" | cut -f1)
+          REMOTE=""
+          for i in 1 2 3; do
+            REMOTE=$(git ls-remote gitee "refs/heads/${GITHUB_REF_NAME}" 2>/dev/null | cut -f1 || true)
+            [ "$REMOTE" = "$LOCAL" ] && break
+            sleep 5
+          done
           echo "GitHub: ${LOCAL}"
-          echo "Gitee : ${REMOTE}"
-          if [ "$LOCAL" != "$REMOTE" ]; then
+          echo "Gitee : ${REMOTE:-（读取失败）}"
+          if [ -z "$REMOTE" ]; then
+            # ★ 2026-12-07：推送命令本身返回 0（已成功），读校验只是"最后确认"。
+            #   实测 Gitee 偶发 "Connection reset by peer" → 旧写法把这种**读失败**判成红，
+            #   而实际提交早就推上去了（假红）。这里降级为 warning，下次 run 会重新对齐。
+            echo "::warning::无法读取 Gitee 的 HEAD（推送已成功）；下次运行会再次对齐并校验"
+          elif [ "$LOCAL" != "$REMOTE" ]; then
             echo "::error::Gitee 与 GitHub 未对齐（${LOCAL} vs ${REMOTE}）"
             exit 1
+          else
+            echo "OK：Gitee 已与 GitHub 对齐"
           fi
-          echo "OK：Gitee 已与 GitHub 对齐"
 
       - name: 守卫写法巡检（防止再把上游数据写成期望）
         # ★ 2026-11-29：这一类错误反复发生（11-07 停更 15 天 / 11-20 / 11-22 / 11-29 连红 9 次），
