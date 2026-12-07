@@ -38,6 +38,14 @@ const TMP = mkTmpDir('cistrack-adv-');
 let pass = 0;
 const fails = [];
 const notes = [];
+// ★ 2026-12-07：**"外部世界"类断言只告警**（与冒烟的 assertData 同一原则）。
+//   典型：`wiki.json` 的 checkedAt 是否够新 —— 它取决于**本机**的百科抓取任务（CI 过不了 Cloudflare），
+//   云端既无法修复、也不说明代码坏了。写成硬失败会把整条 TLE 刷新挡在门外（12-06 就发生过一次）。
+let warns = 0;
+function warn(name, detail) {
+  warns++;
+  console.log('WARN ' + name + (detail === undefined ? '' : '  → ' + detail));
+}
 
 /** 一条断言。失败**不中断**（继续跑完，一次性给出全貌），最后汇总。 */
 function ck(name, cond, detail) {
@@ -544,8 +552,14 @@ async function partD() {
           const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
           diffH = Math.round((Date.now() - (t - 8 * 3600 * 1000)) / 3600000);
         }
-        ck('D4 checkedAt 是北京时间且不过期（|差| ≤ 48h）',
-          m !== null && diffH !== null && Math.abs(diffH) <= 48, 'checkedAt=' + j.checkedAt + ' 差=' + diffH + 'h');
+        // ★ 2026-12-07：格式错（不是北京时间样式）是**代码/产物**问题 → 仍然硬判；
+        //   但"过期"是**外部任务**问题（本机 wiki 任务没跑/没推上来）→ 只告警。
+        ck('D4 checkedAt 是北京时间格式（YYYY-MM-DD HH:mm）',
+          m !== null, 'checkedAt=' + j.checkedAt);
+        if (m && diffH !== null && Math.abs(diffH) > 48) {
+          warn('D4 checkedAt 已过期（|差| > 48h，本机 wiki 任务可能没跑或没推上来；CI 无法自愈）',
+            'checkedAt=' + j.checkedAt + ' 差=' + diffH + 'h');
+        }
         // 失利的 F 编号批次（如 2025-F05）—— 本轮修的核心之一：旧正则只认纯数字，
         //   2025-F05 整行在解析层就被丢掉，连"未匹配"的原因都拿不到。
         // ★★ 这条**不能写成"必须存在 F 编号"**（第一版就是那么写的，是错的）：
@@ -910,7 +924,7 @@ async function partF() {
     fails.forEach(f => console.log('  ✗ ' + f));
     console.log('');
   }
-  console.log('--- 汇总：PASS ' + pass + ' / FAIL ' + fails.length +
+  console.log('--- 汇总：PASS ' + pass + ' / FAIL ' + fails.length + ' / WARN ' + warns +
     '，耗时 ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
 
   if (!KEEP) {

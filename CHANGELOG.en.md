@@ -103,6 +103,14 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
   only by CI (data/tags) and the release workflow, so "Gitee has commits GitHub lacks" cannot recur.
 - Note: the two dropped commits held an older wiki snapshot (00:08 vs 12:23), so no real data was lost;
   they still exist as dangling objects in the local clone.
+### 13. A stale wiki snapshot no longer blocks data updates (7 Dec 2026)
+- The 6 Dec run failed at **step 7 (adversarial test)**: `D4 checkedAt diff=55h` — the local wiki task had
+  not pushed `wiki.json` for two days (Cloudflare blocks datacenter IPs, so **CI cannot self-heal**).
+  That red skipped steps 8–10 and cost one TLE refresh cycle.
+- The check is now split: **wrong format** (not `YYYY-MM-DD HH:mm`) is still a hard failure (code/artifact
+  issue); **staleness** becomes a `WARN` with the hour delta and no exit-code impact. Same principle:
+  assertions about the outside world must never gate the pipeline.
+- Same two-tier idea as 4 Dec: `assertData()` in smoke, `warn()` in the adversarial suite.
 
 ## [V2.0.0.632] — 2026-11-12
 
