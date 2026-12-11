@@ -111,6 +111,18 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
   issue); **staleness** becomes a `WARN` with the hour delta and no exit-code impact. Same principle:
   assertions about the outside world must never gate the pipeline.
 - Same two-tier idea as 4 Dec: `assertData()` in smoke, `warn()` in the adversarial suite.
+### 14. A total upstream outage no longer goes red; a "48h stale" gate does (11 Dec 2026)
+- The 11 Dec run failed at step 6: CelesTrak was **completely unreachable** from GitHub runners
+  (all `status 0`, host circuit-breaker tripped), so `refresh.mjs` exited 8 on purpose
+  ("never report success with zero data"). The guard is right, but code cannot fix this class of failure.
+- Two layers now:
+  1. On **exit 8** the refresh is retried in-run three times (90s/180s backoff); if still unreachable it
+     emits `::warning::` and **skips this round's refresh and packaging** (data stays at the previous
+     version, run stays green). Other exit codes (4 missing satcat / 3 bad lines / 9 …) still fail as before.
+  2. New `scripts/check_freshness.mjs` reads the **newest epoch** in both TLE files and fails only when it
+     is **older than 48 hours** — the state that genuinely needs a human.
+- Net effect: a transient outage is green + warning; two days of staleness is red. No more 3 a.m. emails
+  for upstream jitter, and no silent staleness either.
 
 ## [V2.0.0.632] — 2026-11-12
 

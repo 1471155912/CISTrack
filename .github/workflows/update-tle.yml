@@ -110,8 +110,31 @@ jobs:
           # 跳过构建前的"一次性产物清理"（CI 里没有那些东西，也没必要搬进 junk/）
           CISTRACK_NO_CLEAN: '1'
         run: |
+          # ★★ 2026-12-11：上游"整条不可达"（refresh 的 exit 8）不再直接判红 ★★
+          #   实测：CelesTrak 从 GitHub 运行器完全连不上（status 0 / 主机熔断），
+          #   这不是我们改代码能修的事，却会在凌晨发一封红邮件。
+          #   处理：同 run 内退避重试 3 次；仍不可达 → **跳过本轮刷新与打包**（warning），
+          #   交给后面的「数据新鲜度闸门」在**真停更（>48h）**时判红 —— 那才是要人管的状态。
+          #   注意：其它退出码（4=缺 satcat、3=坏行、9=…）仍然原样失败，不在此宽容范围。
+          set -uo pipefail
+          ok=0; rc=0
+          for i in 1 2 3; do
+            node refresh.mjs; rc=$?
+            if [ "$rc" -eq 0 ]; then ok=1; break; fi
+            if [ "$rc" -ne 8 ]; then
+              echo "::error::refresh 以 $rc 结束（不是\"整条不可达\"，按原样失败）"
+              exit "$rc"
+            fi
+            echo "::warning::上游不可达（第 $i 次，exit 8）"
+            [ "$i" -eq 3 ] && break
+            sleep $((i * 90))
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::warning::上游连续不可达 —— 本轮跳过刷新与打包，数据保持上一版"
+            echo "UPSTREAM_DOWN=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
           set -e
-          node refresh.mjs
           # V1.9.1：往返自检 —— 拿**刚刚刷新的真实数据**做 TLE → OMM → TLE 逐字段比对。
           #   放在 refresh 之后才是有效校验（放前面只能校验上一轮的旧快照）。
           node scripts/omm.mjs --selftest
@@ -184,6 +207,12 @@ jobs:
           if (!(n > 1000)) throw new Error("历史源库只有 " + n + " 条记录，疑似重建失败");
           console.log("历史源库体检 OK：" + n + " 条 / 范围 " + min.toFixed(2) + " ~ " + max.toFixed(2) + " km");
           '
+
+      - name: 数据新鲜度闸门（上游长期不可达才判红）
+        # ★ 2026-12-11：与上面的"宽容重试"配对。上游抖一下 → 绿；**真的停更 >48h** → 红。
+        #   判据取两份 TLE 里最新的历元（只要上游在更新，最新一颗就会跟着走）。
+        if: always()
+        run: node scripts/check_freshness.mjs --max-hours 48
 
       - name: 对抗性测试（喂坏数据 —— V1.9.9.630 起纳入 CI）
         # 为什么必须有这一步（与 smoke / e2e 的分工）：
