@@ -90,15 +90,31 @@ if (fs.existsSync(PUBLISHED) && !process.env.CISTRACK_ALLOW_SATDATA_REGRESS) {
 }
 const app = fs.readFileSync(`${B}/app.js`, 'utf8');
 
-for (const [name, code] of [['sgp4', sgp4], ['coast', coast], ['data', data], ['app', app]]) {
-  if (code.includes('</script')) { console.error('!! ' + name + ' 含有 </script，需转义'); }
+// ★ 2026-12-13：**代码/数据里含 `</script` 一律中止**（外部调研报告 B4/D1）。
+//   旧写法只 console.error 不退出 → 产物内联数据被截断，页面静默坏掉。
+//   分两类处理：
+//     · data 是 JSON → 把 `<` 统一转成 `\u003c`（JSON/JS 字符串转义，语义完全等价，
+//       永远不可能再出现字面 `</script`）；
+//     · app / sgp4 / coast 是**代码** → 出现 `</script` 说明有人写了会截断脚本的字符串，
+//       直接 exit 2 让人修（写转义反而会把 bug 藏进产物）。
+for (const [name, code] of [['sgp4', sgp4], ['coast', coast], ['app', app]]) {
+  if (code.includes('</script')) {
+    console.error('!! ' + name + ' 含有 </script —— 会截断内联 <script>，构建中止');
+    process.exit(2);
+  }
 }
+if (data.includes('</script')) {
+  console.error('  satdata 含字面 </script → 已转义为 \\u003c（语义不变）');
+}
+const dataSafe = data.replace(/</g, '\\u003c');
 
 html = html
-  .replace('<!--INJECT_SGP4-->', '<script>/* satellite-js v5.0.0 · MIT · https://github.com/shashwatak/satellite-js */\n' + sgp4 + '\n</script>')
-  .replace('<!--INJECT_COAST-->', '<script>' + coast + '</script>')
-  .replace('<!--INJECT_DATA-->', '<script>window.SATDATA=' + data + ';</script>')
-  .replace('<!--INJECT_APP-->', '<script>\n' + app + '\n</script>');
+  // ★ 函数式替换：字符串替换的**替换值**里 `$&`、$1 等会被当模式展开 ——
+  //   data/app 里只要出现字面 `$&` 就会产出意料之外的内容。函数式写法没有这个问题。
+  .replace('<!--INJECT_SGP4-->', function () { return '<script>/* satellite-js v5.0.0 · MIT · https://github.com/shashwatak/satellite-js */\n' + sgp4 + '\n</script>'; })
+  .replace('<!--INJECT_COAST-->', function () { return '<script>' + coast + '</script>'; })
+  .replace('<!--INJECT_DATA-->', function () { return '<script>window.SATDATA=' + dataSafe + ';</script>'; })
+  .replace('<!--INJECT_APP-->', function () { return '<script>\n' + app + '\n</script>'; });
 
 // ★ V1.9.5（H46）：产物名统一为 `CISTrack.html`（不再产出中文名的那一份）。
 //   原因：中文名 `星网与千帆在轨追踪.html` 与 `CISTrack.html` 一直是**内容完全相同**的两份

@@ -8,7 +8,49 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 
 > 🌐 [中文](CHANGELOG.md) | **English**
 
----
+---## [V2.0.0.711] — 2026-12-13 (L0 urgent-fix round)
+
+> Implements the L0 layer (8 items) of the 2026-12-13 external read-only audit, after verifying each
+> finding, with a **fault-injection acceptance on real CI**.
+
+### 1. The upstream-unreachable retry/skip was dead code under `bash -e` (A1)
+- GitHub `run:` defaults to `bash -e {0}`; the old loop died on exit 8 before any warning.
+- Fix: explicit `set +e`; `workflow_dispatch` input `simulate=upstream_down` accepted **on real CI**
+  (a local stub runs plain bash and "passes" dead code — the 12-11 lesson).
+- With `UPSTREAM_DOWN=1`, six downstream steps are skipped; adversarial F4 treats a missing
+  (gitignored) `data/refresh_report.json` as SKIP.
+
+### 2. Output escaping + name sanitization at the source (E1)
+- Verified: third-party strings were concatenated raw into `innerHTML`; `escHtml` only covered the
+  embedded README.
+- Fix: new `esc()` (5 chars) and `escUrl()` (protocol allow-list) across 10 sinks (satellite table,
+  batch table, launch table linkHtml, info panel, search suggestions, constellation filter option,
+  Constellation line, export info rows).
+- Source: `mkdata` sanitizes sats (name/wn/en), launches, manufacturers and the constellation `org`
+  against an injection blacklist; on hit it keeps the pre-injection normal name (never drops data).
+- End-to-end injection test: 64 fields sanitized → zero residue in satdata/html, sample name correctly
+  restored to "五院"; direct-injection into the bundle → `esc()` fully escapes, `javascript:` refused.
+
+### 3. Smoke can no longer fake green (E5)
+- Top-level `uncaughtException/unhandledRejection` hooks + a single `summarize()` used by both the
+  normal path and abnormal termination; the stale-artifact gate now sets a `STALE` flag included in the
+  exit-code decision. CI summary step explicitly reports "aborted" when the summary line is missing.
+
+### 4. Other five
+- **January false-red** (B2): month-node count lower bound 1 (in January there is only 1/1).
+- **Two always-true assertions** (B3): bare regexes got `.test(appSrc)` — and pass.
+- **`guard_lint` main-entry** (B6): an `isMain` guard; previously importing it from smoke would
+  `process.exit(1)` on violations before the meta-guard could report.
+- **`</script` abort + escaping** (B4/D1): code containing it aborts the build; satdata `<` is escaped to
+  `<`; all four injections use function-form replace (no `$&` expansion).
+- **Local wiki task** (C3, `update_wiki.bat`): push is unconditional with its own 3-retry loop ("no new
+  data this round" no longer skips the push — commits stranded by an earlier failed push used to linger);
+  a machine-readable `RESULT=ok|push_fail|fetch_fail|give_up` line is logged.
+
+### 5. Acceptance
+- Local: mkdata/build/release + smoke **1034/0/WARN 0**; hygiene/privacy/format/audit/omm/pools green;
+  e2e×5 green. E1 injection tested twice (see above); guard_lint selftest 14/14, scan 0 violations.
+
 ## [V2.0.0.710] — 2026-11-30
 
 > The version jumps to **.710** as requested. No product behaviour changed since 2.0.0.632;

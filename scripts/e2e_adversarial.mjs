@@ -872,11 +872,18 @@ async function partF() {
   }
 
   // F4. refresh_report 的 health 结构完整（排障全靠它）
+  // ★ 2026-12-13（外部调研 A2）：该文件在 .gitignore 里、只有本轮 refresh 才会生成 ——
+  //   "上游不可达跳过本轮"或全新克隆上跑，它就是**不存在**，属可预期的缺文件 →
+  //   记 SKIP（notes），不算 FAIL。文件存在但内容坏 → 仍然硬判。
   {
     const p = path.join(SRC, 'data', 'refresh_report.json');
     let j = null, detail = '';
+    if (!fs.existsSync(p)) {
+      notes.push('F4 refresh_report.json 不存在（本轮未刷新/跳过刷新）→ 跳过（不是 FAIL）');
+    } else {
     try { j = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { detail = String(e && e.message); }
     ck('F4 refresh_report 可解析', !!j, detail);
+    }
     if (j) {
       const h = j.health || {};
       ck('F4 health 含 elapsedSec / budgetMin / netDown / netOk',

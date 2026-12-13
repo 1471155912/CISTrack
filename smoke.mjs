@@ -124,6 +124,21 @@ const rows = () => d.querySelectorAll('#tbody tr[data-idx]').length;
 // ★ V1.9.9：断言也要**自己计数** —— 历史上「错误数: 0」只统计运行时异常，
 //   有 FAIL 时它照样是 0（退出码虽为 1，但人眼先看到的往往是那行"错误数 0" → 误判全绿）。
 let PASS_N = 0, FAIL_N = 0;
+// ★ 2026-12-13（外部调研 E5）：**中途终止不再假绿**。
+//   ① STALE：产物/数据陈旧闸门置位 —— 旧写法只设 process.exitCode，会被末尾覆盖；
+//   ② uncaughtException / unhandledRejection 收进 errors —— 进程崩了也要有"错误数>0"，
+//      不再出现"冒烟崩了、CI 却报 FAIL=0 全绿"；
+//   ③ 汇总收口到 summarize()：正常跑完与异常退出走同一份统计（文件末尾）。
+let STALE = false;
+let SUMMARY_DONE = false;
+process.on('uncaughtException', function (e) {
+  errors.push('uncaughtException: ' + ((e && e.stack) || e));
+  console.error('[smoke] uncaughtException:', e && e.message);
+});
+process.on('unhandledRejection', function (e) {
+  errors.push('unhandledRejection: ' + ((e && e.message) || e));
+  console.error('[smoke] unhandledRejection:', e && e.message);
+});
 // ★★ V2.0.0（2026-10-22）：新增 `SKIP_N` —— **"跳过"必须与"通过"区分开** ★★
 //   来历：为了让 CI 不再因"本机运维留档不在仓库里"而整体变红（见文件末尾 Release 正文那段的
 //   长注释），把那条断言改成"文件存在才校验"。但如果只是静默不计数，后人看汇总
@@ -216,7 +231,7 @@ const rawSrc = fs.readFileSync(B + '/build/satdata.json', 'utf8');
       console.log('   修法：先执行 `node mkdata.mjs` 再跑本测试。');
     }
     console.log('');
-    process.exitCode = 1;
+    STALE = true;   // ★ 2026-12-13：不再直接置退出码（会被末尾覆盖）—— 由 summarize() 统一判红
   } else {
     console.log('产物新鲜度：OK（' + gate.map(x => x.f + (x.err ? '?' + x.err : '')).join(' / ') + '；' + dataGate.why + '）');
   }
@@ -1741,14 +1756,14 @@ assert('需求5a：英文主标题去 Orbit、星座名 CSCN/GW 与 SpaceSail/Qi
   /@media \(max-width:1100px\) \{ \.hero h1 \.br-title-narrow \{ display:inline; \} \}/.test(tpl));
 // 需求5b：第0章简介重写（加粗 + 主题色按口径）
 assert('需求5b：星网简介新文案（中国星网/CSCN 加粗染红，主办方仅加粗）',
-  /<b class="c-gw">中国星网<\/b>/ &&
+  /<b class="c-gw">中国星网<\/b>/.test(appSrc) &&   // ★ 2026-12-13：原来是裸正则（恒真），漏了 .test()
   /<b class="c-gw">CSCN<\/b>, China Satellite Constellation Network/.test(appSrc) &&
   /也称\u201c国网星座\u201d/.test(appSrc) &&
   /是由<b>中国卫星网络集团有限公司<\/b>主导建设的国家级低轨卫星互联网星座工程/.test(appSrc) &&
   /The <b class="c-gw">China Satellite Constellation Network<\/b> \(<b class="c-gw">CSCN<\/b>\) or <b class="c-gw">GW Constellation<\/b>/.test(appSrc) &&
   /led by <b>China Satellite Network Group<\/b>\./.test(appSrc));
 assert('需求5b：千帆简介新文案（千帆星座/G60星链/SpaceSail 加粗染蓝，运营方仅加粗）',
-  /<b class="c-qf">千帆星座<\/b>/ &&
+  /<b class="c-qf">千帆星座<\/b>/.test(appSrc) &&   // ★ 2026-12-13：同上（报告 B3）
   /也称\u201c<b class="c-qf">G60星链<\/b>\u201d/.test(appSrc) &&
   /现阶段卫星运营方为<b>上海垣信卫星科技有限公司<\/b>/.test(appSrc) &&
   /The <b class="c-qf">Qianfan Constellation<\/b>/.test(appSrc) &&
@@ -3676,7 +3691,8 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     assert('§6：`nameOf` 已改为走短名（画布专用）',
       /function nameOf\(s\) \{[\s\S]{0,160}?return shortOf\(s\);/.test(appSrc));
     assert('§6：全名走 fullNameOf（信息窗/表格/搜索）',
-      /name: fullNameOf\(s\)/.test(appSrc) && /si-name">' \+ fullNameOf\(s\)/.test(appSrc));
+      // ★ 2026-12-13：信息窗那处加了 esc()（外部调研 E1 的输出转义）→ 接受两种形态
+      /name: fullNameOf\(s\)/.test(appSrc) && /si-name">' \+ (esc\() ?fullNameOf\(s\)/.test(appSrc));
     // ② 标签命中矩形（点击标签选中卫星的前提）
     const labs = k3.climbLabels();
     assert('§7：绘制后记录了**标签命中矩形**（每个标签一条，含 NORAD）',
@@ -5020,7 +5036,10 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
       nAll[nAll.length - 1].kind === 'last' && near(nAll[nAll.length - 1].ms, now, 5 * DAY),
       JSON.stringify(nAll.map(n => [new Date(n.ms).toISOString().slice(0, 10), n.kind])));
     assert('V1.9.2：**今年**档的节点 = 每月 1 日（便于看每月发射数量）+ 末端今天',
-      nYear.filter(n => n.kind === 'month').length >= 2 &&
+      // ★ 2026-12-13：`>= 2` 在 **1 月**必红 —— 今年档从 1/1 起压入"不晚于今天"的月首，
+      //   1 月里只有 1/1 自己（外部调研报告 B2）。节点数与"当前月份"成正比，
+      //   写死 2 就是又一种"把当下的样子当恒定事实"。下限 1 才是不变量。
+      nYear.filter(n => n.kind === 'month').length >= 1 &&
       nYear.filter(n => n.kind === 'month').every(n => new Date(n.ms).getDate() === 1) &&
       nYear.filter(n => n.kind === 'month')[0].ms === rYear.from &&
       nYear[nYear.length - 1].kind === 'last',
@@ -8194,11 +8213,22 @@ $('#themeBtn').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 }
 
 await new Promise(r => setTimeout(r, 400));
-console.log('--- 汇总');
-console.log('PASS:', PASS_N, ' FAIL:', FAIL_N, ' WARN:', WARN_N, ' SKIP:', SKIP_N, ' 错误数:', errors.length);
-if (FAIL_N) console.log('  ⚠️ 有 ' + FAIL_N + ' 条断言未通过（退出码 1）；上面那行"错误数"只统计运行时异常，不代表断言全过');
-if (WARN_N) console.log('  ⚠️ 有 ' + WARN_N + ' 条「数据形态」告警（不阻断退出码；详见上面的 WARN 行）');
-errors.slice(0, 8).forEach(e => console.log('  ! ' + e));
+// ★ 2026-12-13：汇总收口 —— 正常跑完与"中途异常退出"走同一份统计（文件头已挂 exit/异常钩子）。
+function summarize() {
+  if (SUMMARY_DONE) return;
+  SUMMARY_DONE = true;
+  console.log('--- 汇总');
+  console.log('PASS:', PASS_N, ' FAIL:', FAIL_N, ' WARN:', WARN_N, ' SKIP:', SKIP_N, ' 错误数:', errors.length);
+  if (STALE) console.log('  ⚠️ 产物/数据陈旧（见上方闸门输出）—— 本轮结果**无效**，退出码按 1 处理');
+  if (FAIL_N) console.log('  ⚠️ 有 ' + FAIL_N + ' 条断言未通过（退出码 1）；上面那行"错误数"只统计运行时异常，不代表断言全过');
+  if (WARN_N) console.log('  ⚠️ 有 ' + WARN_N + ' 条「数据形态」告警（不阻断退出码；详见上面的 WARN 行）');
+  if (errors.length) errors.slice(0, 8).forEach(e => console.log('  ! ' + e));
+  // 2026-10-20 起退出码显式化；2026-12-13 加 STALE —— 陈旧产物上的"全绿"不算数。
+  process.exitCode = (FAIL_N || errors.length || STALE) ? 1 : 0;
+  console.log('退出码已置为 ' + process.exitCode + '（依据：FAIL=' + FAIL_N + '，运行时错误=' + errors.length +
+    (STALE ? '，产物陈旧' : '') + '）');
+}
+process.on('exit', summarize);
 dom.window.close();
 // ★★ 2026-10-20（真实缺陷，本轮测试发现）：**本脚本此前从未设置过退出码**。
 //   全文件搜 `process.exit` / `process.exitCode` 一处都没有 —— 于是"CI 里 smoke 是否通过"
@@ -8209,5 +8239,4 @@ dom.window.close();
 //   后果比"偶尔报错"更糟：它让"冒烟测试"这道闸门**既可能假红、也可能假绿**，
 //   而 CI 的后续步骤（仓库卫生、提交推送）全靠它把关 —— 闸门本身不可信，等于没有闸门。
 //   修法：显式按 FAIL_N 与运行时错误数置退出码，并把结果钉死在进程退出时，不受句柄影响。
-process.exitCode = (FAIL_N || errors.length) ? 1 : 0;
-console.log('退出码已置为 ' + process.exitCode + '（依据：FAIL=' + FAIL_N + '，运行时错误=' + errors.length + '）');
+summarize();

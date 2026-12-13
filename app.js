@@ -19,7 +19,7 @@ var COAST = window.COAST_DATA || [];
 //   并修掉了它下面的四个真缺陷（lsqRateDay 分母退化、已再入伪在轨数据、
 //   la/abn 漏白名单、en 漏 build()）。**旧版本的判读口径与新版本不完全等价**，
 //   所以按语义化版本的原则升主版本号，而不是继续在 1.9.x 上打补丁。
-var VERSION = 'V2.0.0.710';          // 页脚版本号，后续更新在此改动
+var VERSION = 'V2.0.0.711';          // 页脚版本号，后续更新在此改动
 
 // ---------------------------------------------------------------- V1.3.7：TLE 分组差分解码
 // 构建脚本按发射批次（COSPAR 前缀）把「名称+两行要素」压成公共模板 + 每颗星的差异串，
@@ -3090,11 +3090,11 @@ function satBlock(s, scope, extra) {
   // 顺序：NORAD → 批次/组 → 近地点×远地点 → 倾角 → 周期 → 发射日期 → 更新历元；
   // 已按要求去掉「半长轴」与「目录名」两项。
   // ★ V1.9.5（H19）：中文模式用词条名/规则译名（信息窗顶行也不能露英文名）
-  return '<div class="si-block"><div class="si-name">' + fullNameOf(s) +
+  return '<div class="si-block"><div class="si-name">' + esc(fullNameOf(s)) +
     '<span class="swatch" style="background:' + colOf(s, scope) + '"></span></div>' +
     '<div class="si-row"><span>NORAD</span><span>' + s.norad + '</span></div>' +
     // ★ V1.9.8（用户第 2 条）：**目录名**上移到 NORAD 之后（三章统一）；内容是 TLE 登记原名
-    '<div class="si-row"><span>' + t('d_row_cat') + '</span><span class="si-cat">' + (s.name || '—') + '</span></div>' +
+    '<div class="si-row"><span>' + t('d_row_cat') + '</span><span class="si-cat">' + esc(s.name || '—') + '</span></div>' +
     // ★ V1.9.9：批次/组**与 06 表格同一判据**（单星发射 → `−`），不再各说各话
     '<div class="si-row"><span>' + t('d_row_batch') + '</span><span>' + batchCellHtml(L, false) + '</span></div>' +
     // ★ V1.9.9：近/远地点精度与表格统一为 **1 位小数** —— 此前信息窗 2 位、表格 1 位，
@@ -4115,8 +4115,8 @@ function manufacturerCell(s) {
   var cells = mk.items.map(function (it) {
     var name = (LANG === 'en' && it.en) ? it.en : it.zh;
     return it.url
-      ? '<a class="manufacturer-link" href="' + it.url + '" target="_blank" rel="noopener" title="' + it.full + '">' + name + '</a>'
-      : '<span title="' + it.full + '">' + name + '</span>';
+      ? '<a class="manufacturer-link" href="' + escUrl(it.url) + '" target="_blank" rel="noopener" title="' + esc(it.full) + '">' + esc(name) + '</a>'
+      : '<span title="' + esc(it.full) + '">' + esc(name) + '</span>';
   });
   var lines = [];
   for (var i = 0; i < cells.length; i += 2) lines.push(cells.slice(i, i + 2));
@@ -4151,8 +4151,8 @@ function satRowHtml(r) {
     ? (LANG === 'en' ? 'Open the satellite wiki article' : '打开卫星百科词条')
     : (LANG === 'en' ? 'Open the constellation wiki article (this batch)' : '打开卫星百科词条（该批次所在的星座词条）');
   var nameCell = wk.u
-    ? '<a class="sat-link wiki-link" href="' + wk.u + '" target="_blank" rel="noopener" title="' + wTitle + '">' + r.name + '</a>'
-    : '<span class="sat-plain" title="' + (LANG === 'en' ? 'No wiki article for this satellite or batch' : '卫星百科暂无该星/该批次的词条') + '">' + r.name + '</span>';
+    ? '<a class="sat-link wiki-link" href="' + escUrl(wk.u) + '" target="_blank" rel="noopener" title="' + wTitle + '">' + esc(r.name) + '</a>'
+    : '<span class="sat-plain" title="' + (LANG === 'en' ? 'No wiki article for this satellite or batch' : '卫星百科暂无该星/该批次的词条') + '">' + esc(r.name) + '</span>';
   return '<tr data-idx="' + s.idx + '" class="' + (sel && !r.gone ? 'focused' : '') +
     (r.gone ? ' gone' : '') + (goneFocus ? ' gone-focus' : '') + '">' +
     // ★ V1.9.8（用户口径）：名称列**去掉毫无用处的色块**（表格与导出图都去；信息窗保留）
@@ -4239,7 +4239,7 @@ function launchRowHtml(L) {
   //   · 批次词条入口**不丢**：`L.url` 仍被 `wikiOf()` 用于"没有单星词条的卫星"
   //     （卫星表格的名称单元格 + 信息窗里仍可点）。
   var nameCell = '<span class="batch-link" data-lk="' + L.key + '" title="' + t('d_sel_group') + '">' +
-    batchName(L.name) + '</span>';
+    esc(batchName(L.name)) + '</span>';
   return '<tr class="' + ((selLk[L.key] || S.selGroup === L.key) ? 'focused' : '') + pendClass + '" data-lk="' + L.key + '"><td class="lname">' + nameCell + '</td>' +
     '<td class="rk">' + rocket + ' <span class="tag">' + L.cospar + '</span></td>' +
     '<td' + (pend ? ' class="pend"' : '') + '>' + L.dateStr + '</td>' +
@@ -5798,7 +5798,7 @@ function linkHtml(seg) {
   if (typeof u === 'number') u = (RAW.urls || [])[u];
   if (!u) return tt;
   // V1.3.6：可跳转的项（运载火箭 / 发射地点）染主题色并加下划线
-  return '<a class="wl" href="' + u + '" target="_blank" rel="noopener">' + tt + '</a>';
+  return '<a class="wl" href="' + escUrl(u) + '" target="_blank" rel="noopener">' + tt + '</a>';
 }
 var PAGE_SIZE = 10;
 // 待编目批次的目录摘要：不再铺在表格里，改为「待编目 ×N」标签的 title（悬停可见）
@@ -5916,9 +5916,9 @@ function renderHeader() {
   var enLang = LANG === 'en';
   document.getElementById('kvGroupVal').innerHTML = gw
     ? (enLang ? 'CSCN · ' + ORG_EN.gw + ' (<b class="c-gw">' + ORG_ABBR.gw + '</b>)'
-              : '星网 · ' + st.org)
+              : '星网 · ' + esc(st.org))
     : (enLang ? 'Qianfan · ' + ORG_EN.qf + ' (<b class="c-qf">' + ORG_ABBR.qf + '</b>)'
-              : '千帆 · ' + st.org);
+              : '千帆 · ' + esc(st.org));
   // V1.3.6：顶部三项计数一律以卫星百科词条为准，括号内分项照搬词条原文（不改写、不加"＝"）。
   // 本页真正有完整轨道要素、能实时推算位置的颗数放在下一行与 tooltip 里，作为 TLE 侧的核对。
   var wiki = (RAW[S.key] && RAW[S.key].wiki) || null;
@@ -6061,7 +6061,7 @@ function fillGroupSelect() {
   });
   sel.innerHTML = '<option value="all">' + t('d_grp_all') + st.sats.length + t('d_grp_all2') + '</option>' +
     ls.map(function (L) {
-      return '<option value="' + L.key + '">' + batchName(L.name) + ' · ' + L.sats.length + ' · ' + L.dateStr.slice(0, 10) + '</option>';
+      return '<option value="' + L.key + '">' + esc(batchName(L.name)) + ' · ' + L.sats.length + ' · ' + L.dateStr.slice(0, 10) + '</option>';
     }).join('');
   sel.value = S.launchFilter;
   if (sel.value !== S.launchFilter) S.launchFilter = 'all';
@@ -7700,6 +7700,19 @@ document.getElementById('tableSearch').addEventListener('input', function () {
 
 // ---------------------------------------------------------------- README 弹窗（Markdown）
 function escHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+// ★★ 2026-12-13（外部调研 E1）：**结构化 HTML 边界**用 esc() —— 5 字符全转（& < > " '）。
+//   escHtml 只转 & < >，是给「文本上下文」（内嵌 README）用的：把引号也转了会改变显示文本。
+//   esc() 是给「把外部字符串拼进 HTML 结构 / 属性」用的：引号不转就能闭合属性、注入属性。
+//   为什么现在才加：satRowHtml 等处的 `+ r.name +` 是**原样拼接**，而名字来自公开可编辑的
+//   卫星百科 —— 名字里出现 `<img …>` 就会变成活元素（报告已用副本实测验证）。
+var ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ESC_MAP[c]; }); }
+// URL 只放行 http(s) 绝对 / 协议相对 / 根相对；其余（javascript: 等）一律 '#'。
+function escUrl(u) {
+  var v = String(u == null ? '' : u).trim();
+  if (!/^(https?:\/\/|\/\/|\/)/i.test(v)) return '#';
+  return esc(v);
+}
 function mdInline(s) {
   s = escHtml(s);
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -9716,7 +9729,7 @@ function sugItemHtml(o, mark) {
   //   英文界面下，把括号里的中文关键词转换成对应英文（用 manufacturerAliasSet 反查规范名）。
   right = localizeNote(right);
   return '<div class="sug-item' + cls + '"' + attrs + '>' +
-    '<span class="sug-name">' + (mark ? '<i class="sug-mark">' + mark + '</i>' : '') + name +
+    '<span class="sug-name">' + (mark ? '<i class="sug-mark">' + esc(mark) + '</i>' : '') + esc(name) +
     ' <i class="sug-note">(' + right + ')</i></span>' +
     '<span class="sug-norad">' + tail + '</span></div>';
 }
@@ -13525,7 +13538,7 @@ function climbShowInfoAt(h) {
   // ⚠️ 键名与 01/02 章信息窗**保持一致**（d_row_batch / d_row_epoch_sat …），
   //   且值一律用 <span>（旧版信息窗的第二格就是 span，用 <b> 会与相邻行粗细不一致）。
   var rows = [];
-  rows.push('<div class="si-row"><span>' + t('t_name') + '</span><span>' + (sat ? fullNameOf(sat) : h.norad) + '</span></div>');
+  rows.push('<div class="si-row"><span>' + t('t_name') + '</span><span>' + (sat ? esc(fullNameOf(sat)) : h.norad) + '</span></div>');
   rows.push('<div class="si-row"><span>NORAD</span><span>' + h.norad + '</span></div>');
   if (sat) {
     var L = sat.launch || {};

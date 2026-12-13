@@ -124,7 +124,13 @@ function selftest() {
 }
 
 // ---------------------------------------------------------------- CLI
-const argv = process.argv.slice(2);
+// ★ 2026-12-13：**只有被直接运行时才执行 CLI**（外部调研报告 B6）。
+//   这个模块会被 `smoke.mjs` import（元守卫要用 lintFiles）—— 没有主入口判断的话，
+//   导入阶段就会跑一遍巡检并在有违规时 `process.exit(1)`：元守卫永远没机会报告，
+//   冒烟也会在没有汇总的情况下直接退出（假绿/无汇总，两头的坏处都占了）。
+const isMain = process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+const argv = isMain ? process.argv.slice(2) : [];
 if (argv.includes('--selftest')) {
   process.exit(selftest() ? 0 : 1);
 }

@@ -9,7 +9,46 @@
 
 > 🌐 **中文** | [English](CHANGELOG.en.md)
 
----
+---## [V2.0.0.711] — 2026-12-13（L0 紧急修复轮）
+
+> 本轮依据 **2026-12-13 外部只读审计报告**（55 项问题清单）的 L0 层实施，共 8 项。
+> 逐条复核确认报告成立后落地，并**在真实 CI 里做了受控故障注入验收**。
+
+### 1. 上游不可达的"重试/跳过"不再被 `bash -e` 杀死（A1，实测死代码）
+- `run:` 默认 `bash -e {0}`；原重试循环遇 exit 8 直接终止，`set -uo pipefail` 关不掉 `-e`。
+- 修：显式 `set +e`；`workflow_dispatch` 新增 `simulate=upstream_down` 受控注入，**在真实 CI 验收**
+  （本地桩会在错误环境里把死代码验证成"通过"——12-11 的教训）。
+- 配套：`UPSTREAM_DOWN=1` 时，对抗性/卫生/提交/镜像/巡检/冒烟 6 步跳过；
+  对抗性 F4 对 `.gitignore` 的 `refresh_report.json` 缺文件改判 SKIP。
+
+### 2. 输出转义 + 名称源头消毒（E1，执行级验证的注入路径）
+- 实测确认：第三方字符串（卫星名/百科名/制造商/机构名）原样拼进 `innerHTML`，`escHtml` 只覆盖内嵌 README。
+- 修：新增 `esc()`（5 字符）与 `escUrl()`（协议白名单），覆盖 10 处落点
+  （卫星表、批次表、发射表 linkHtml、信息窗、搜索建议、星座筛选 option、Constellation 行、导出信息行）。
+- 源头：`mkdata` 对 sats(name/wn/en)、launches、manufacturers、星座 org 做黑名单消毒
+  （`< > ` ` ` 与 `javascript:`），命中取"注入点之前的正常名"，前段仍异常则置空 —— **不丢数据**。
+- 双防线端到端注入实测：mkdata 清洗 64 字段 → satdata/html **零残留**、样例名正确恢复"五院"；
+  绕过 mkdata 直接注入产物 → `esc()` 输出全转义、`javascript:` 被拒。
+
+### 3. 冒烟假绿兜底（E5）
+- 顶层加 `uncaughtException/unhandledRejection` 钩子 + `summarize()` 收口
+  （正常跑完与异常退出同一份统计）；产物/数据陈旧闸门改置 `STALE` 标志，纳入退出码判定。
+- CI 汇总步骤：日志缺 `--- 汇总` 时明确写"中途终止"，不再按 `FAIL=0` 展示。
+
+### 4. 其它五项
+- **1 月必红**（B2）：月首节点数量断言改下限 1（原来 `>= 2`，1 月只有 1/1 一个节点）。
+- **两处恒真断言**（B3）：裸正则补 `.test(appSrc)` —— 补上后实测通过。
+- **`guard_lint` 主入口**（B6）：加 `isMain` 判断；此前被冒烟导入时会直接 `process.exit(1)`，
+  元守卫永不报告、冒烟无汇总。
+- **`</script` 中止 + 转义**（B4/D1）：代码含 `</script` 构建中止；satdata 的 `<` 统一转 `<`；
+  4 处注入改为**函数式替换**（杜绝 `$&` 展开）。
+- **本地 wiki 任务**（C3，`update_wiki.bat`）：推送改为**无条件 + 独立重试 3 次**（"本轮无新数据"
+  不再跳过推送——之前失败推送留下的提交会永久滞留）；全程写 `RESULT=ok|push_fail|fetch_fail|give_up`。
+
+### 5. 验收
+- 本地：mkdata/build/release + 冒烟 **1034/0/WARN 0**；hygiene/privacy/format/audit/omm/pools 全绿；e2e×5 全绿。
+- E1 注入实验两轮（见上）；guard_lint 自测 14/14、巡检 0 违规 5 豁免。
+
 ## [V2.0.0.710] — 2026-11-30
 
 > 版本号按用户指定跳到 **.710**。自 2.0.0.632 以来产品行为没有变化，

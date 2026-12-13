@@ -2394,6 +2394,41 @@ if (OMM_MISSING.length) {
     '应急放行：设环境变量 CISTRACK_ALLOW_COUNT_MISS=1。');
   process.exitCode = 8;
 } else {
+  // ★★ 2026-12-13：**名称字段消毒**（外部调研 E1 的源头侧；前端 esc() 是第二层）。
+  //   黑名单只收"注入必需"的字符（< > `）与 javascript: 伪协议 —— **不做白名单**，
+  //   白名单很容易误杀正常名称（全角标点/西文缩写/单位符号都会踩）。
+  //   命中就**就地清洗**（剥掉这些字符）并计数，不丢卫星、不丢批次。
+  //   ⚠️ 覆盖面 = 前端 esc() 的落点：sats(name/wn/en)、launches 名称行、manufacturers(m/ls[].n)、
+  //   星座自身的 name/en/org/sub（Constellation 一行在用）。
+  const NAME_BAD = /[<>`]|javascript:/i;
+  let _nmFixed = 0;
+  // ★ 第一版用"剥掉 < > `"，实测留下恶意负载的尸体文本（`五院img src=x onerror=alert(1)`）——
+  //   虽然拼进 HTML 已不可能构成活标签（前端还有 esc()），但"洗过仍带着Payload"不算干净。
+  //   改为：**取注入点之前的正常名**（投毒几乎都是"正常名 + 恶意尾巴"的追加式）；
+  //   若首段仍命中黑名单（恶意在前），整体置空 —— 宁可显示空，也不留脏数据。
+  const nmClean = function (v) {
+    if (typeof v !== 'string' || !NAME_BAD.test(v)) return v;
+    _nmFixed++;
+    const head = String(v).split(/[<>`]|javascript:/i)[0].trim();
+    return NAME_BAD.test(head) ? '' : head;
+  };
+  ['gw', 'qf'].forEach(function (ck) {
+    const C = DATA[ck];
+    ['name', 'en', 'org', 'sub'].forEach(function (k) { if (C[k] != null) C[k] = nmClean(C[k]); });
+    (C.sats || []).forEach(function (st) {
+      ['name', 'wn', 'en'].forEach(function (k) { if (st[k] != null) st[k] = nmClean(st[k]); });
+    });
+    Object.keys(C.launches || {}).forEach(function (lk) {
+      const row = C.launches[lk];
+      if (row && typeof row[0] === 'string') row[0] = nmClean(row[0]);
+      const man = C.manufacturers && C.manufacturers[lk];
+      if (man) {
+        man.m = nmClean(man.m);
+        (man.ls || []).forEach(function (x) { if (x && x.n != null) x.n = nmClean(x.n); });
+      }
+    });
+  });
+  if (_nmFixed) console.log('[mkdata] 名称消毒：清洗 ' + _nmFixed + ' 个含注入字符的字段');
   fs.writeFileSync(path.join(BUILD, 'satdata.json'), JSON.stringify(DATA), 'utf8');
   console.log('satdata.json bytes=', fs.statSync(path.join(BUILD, 'satdata.json')).size);
 }

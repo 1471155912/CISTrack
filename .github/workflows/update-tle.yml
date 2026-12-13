@@ -39,6 +39,14 @@ on:
     - cron: '0 16 * * *'   # 北京时间 00:00
     - cron: '0 4 * * *'    # 北京时间 12:00
   workflow_dispatch:
+    inputs:
+      simulate:
+        # ★ 2026-12-13：受控故障注入（验收"上游不可达→跳过本轮"用）。
+        #   ⚠️ 必须在**真实 CI**里验收，不能用本地桩 —— run: 默认 `bash -e`，
+        #   本地普通 bash 会把死代码验证成"通过"（12-11 的教训，报告 A1）。
+        description: 'none = 正常执行；upstream_down = 模拟 refresh exit 8'
+        required: false
+        default: 'none'
 
 permissions:
   contents: write
@@ -116,10 +124,14 @@ jobs:
           #   处理：同 run 内退避重试 3 次；仍不可达 → **跳过本轮刷新与打包**（warning），
           #   交给后面的「数据新鲜度闸门」在**真停更（>48h）**时判红 —— 那才是要人管的状态。
           #   注意：其它退出码（4=缺 satcat、3=坏行、9=…）仍然原样失败，不在此宽容范围。
+          set +e                    # ★ 2026-12-13：run: 默认 `bash -e {0}`，不关掉它，下面的宽容分支就是死代码（报告 A1，实测）
           set -uo pipefail
           ok=0; rc=0
           for i in 1 2 3; do
-            node refresh.mjs; rc=$?
+            rc=8
+            if [ "${{ inputs.simulate || 'none' }}" != "upstream_down" ]; then
+              node refresh.mjs; rc=$?
+            fi
             if [ "$rc" -eq 0 ]; then ok=1; break; fi
             if [ "$rc" -ne 8 ]; then
               echo "::error::refresh 以 $rc 结束（不是\"整条不可达\"，按原样失败）"
@@ -215,6 +227,7 @@ jobs:
         run: node scripts/check_freshness.mjs --max-hours 48
 
       - name: 对抗性测试（喂坏数据 —— V1.9.9.630 起纳入 CI）
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # 为什么必须有这一步（与 smoke / e2e 的分工）：
         #   · `smoke.mjs` 校验的是**源码性质**（该有的守卫在不在、判据写没写对）；
         #   · `e2e_*_offline` 校验的是**正常路径**（健康数据能跑通）；
@@ -234,6 +247,7 @@ jobs:
 
 
       - name: 仓库卫生检查（防过程类文件入库 —— V1.9.5 起强制）
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # 为什么挂在**提交之前**：紧随其后的 `git add -A` 会把工作区里一切新文件都提交上去 ——
         #   历史上"逐轮任务清单 / 一次性核对脚本 / 开发笔记"正是这样进的仓库（使用者用不到，
         #   还会让 clone 变重）。本步按「已跟踪 + 未被忽略的新文件」这一批（= git add -A 的候选
@@ -243,6 +257,7 @@ jobs:
 
 
       - name: 有变化才提交并推送
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # ★ V2.0.0.632：**本步在冒烟之前** —— 数据必须先落库，
         #   显示层断言失败只影响"红/绿"，不影响"数据有没有更新"。
         run: |
@@ -272,6 +287,7 @@ jobs:
           echo "已推送"
 
       - name: 镜像到 Gitee（与 GitHub 同一次提交）
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # ★★ 2026-11-18（用户要求「以后和 GitHub 一起接受更新」）★★
         #   症结：Gitee 以前只收到**本机 wiki 任务**的推送（本地 origin 配了两个 pushurl：
         #   GitHub + Gitee），而 CI 的数据刷新只推 GitHub → Gitee 两天就落后两个批次。
@@ -342,6 +358,7 @@ jobs:
           fi
 
       - name: 守卫写法巡检（防止再把上游数据写成期望）
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # ★ 2026-11-29：这一类错误反复发生（11-07 停更 15 天 / 11-20 / 11-22 / 11-29 连红 9 次），
         #   根因都是"断言里写死了上游当下的数据长相"。人在赶工时记不住，就用脚本每次检查：
         #     R1 数据计数器用绝对阈值（nObj >= 5 这类）
@@ -356,6 +373,7 @@ jobs:
           node scripts/guard_lint.mjs
 
       - name: 冒烟测试（jsdom 全量断言 —— V1.9.1 起纳入 CI）
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # ★★ V2.0.0.632（2026-11-12）：**本步被移到最后** ★★
         #   它是"显示/行为"层断言，而上一大步已经把本次构建的数据提交并推送了。
         #   起因：上游把星名从 `DIGUI-233` 改成 `DIGUI 233`（连字符→空格），本步连红 6 次，
