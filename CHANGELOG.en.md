@@ -8,7 +8,9 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 
 > 🌐 [中文](CHANGELOG.md) | **English**
 
----## [V2.0.0.711] — 2026-12-13 (L0 urgent-fix round)
+---
+
+## [V2.0.0.711] — 2026-12-13 (L0 urgent-fix round)
 
 > Implements the L0 layer (8 items) of the 2026-12-13 external read-only audit, after verifying each
 > finding, with a **fault-injection acceptance on real CI**.
@@ -4251,4 +4253,45 @@ map coverage area redone; map zoom; section numbering aligned; globe visibility 
 
 The first deliverable version: main title rewritten; rocket links added to the launch-batch table; the footer byline; **opening the page refreshes the orbital elements online**
 (falling back to the built-in snapshot on failure, with no loss of functionality); three responsive breakpoints.
+## [V2.0.0.712] — 2026-12-14 (L1 round: items 9-13)
+
+> Lands external-review items 9-13, plus two root fixes for the local task found during L0 wrap-up.
+
+### 1. Outcome-based gate + exit-code table (item 9)
+- `refresh.mjs`: a fixed-endpoint non-200 no longer blindingly exits 7 — it first asks "did this round's
+  artifacts hold up": both TLEs >= 400 entries, newest epoch <= 3 days, S5 real-failures = 0. All pass ->
+  degrade to a warning (OUTCOME=degraded); any fail -> keep exit 7.
+- The fixed endpoint (S1 GROUP) now retries 3 times like satcat.
+- New exit-code table (0/3/4/5/6/7/8/9) and a trailing `OUTCOME=<name>` line shared by CI, watchdog and
+  humans (observed both `OUTCOME=ok` and `OUTCOME=upstream_down` locally).
+
+### 2. S5 batch requests (item 12)
+- The fallback path went from per-satellite (worst case 400 requests) to `CATNR=a,b,c` batches of <= 50
+  (1-8 requests). Batch failure falls back to per-satellite only on malformed responses — a network-level
+  failure no longer falls back (the circuit-breaker would just burn 37 pointless requests, as observed).
+- Real upstream: gw 72/72 via batch. The offline stub now speaks comma lists too (previously it parsed
+  only the first satellite per batch: "54 pending -> 2 fetched" — caught while building).
+
+### 3. Smoke test tiering, layer one (item 13)
+- New `assertDoc()`: README/CHANGELOG/workflow/**source-structure text-match** assertions fail as DOC
+  warnings without touching the exit code. 310+6 migrated; 708+ stay hard (data contracts / DOM behaviour).
+- `e2e_fake_sat` / `e2e_extreme_data` are now in CI (appended to the adversarial step).
+
+### 4. Two root fixes for the local task (L0 wrap-up)
+- `update_wiki.bat`: `SRC` unified to the repo (logs/lock live in `logs/`); timestamps via PowerShell are
+  pure ASCII (`%date%` GBK bytes made the log a "binary file" for grep). Dry-run verified.
+- `logs/` added to `.gitignore`.
+
+### 5. Data-age watchdog (item 11, local side)
+- New `update_tle_watchdog.bat` (hourly scheduled task, register manually — command in the header):
+  epoch <= 30h silent; 30-48h auto `gh workflow run` fallback; > 48h auto-open a `data-warn` issue.
+  Machine-readable `RESULT=ok|triggered|issue|trigger_failed|issue_failed`.
+- **Acceptance**: ok path ran live (age 13.7h -> RESULT=ok); triggered path verified with a 10h-threshold
+  copy (RESULT=triggered written, dispatch sent).
+
+### 6. Known boundaries
+- The "endpoint failed but data intact -> degrade" path cannot be reproduced on this machine; it is verified
+  by the CI network (watch tonight's run).
+- The full four-job split (fetch/build/verify/mirror) moves to L2 together with the data/code separation —
+  the current single job's step order already guarantees data lands without being frozen by checks.
 

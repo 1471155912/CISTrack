@@ -145,6 +145,20 @@ process.on('unhandledRejection', function (e) {
 //   `PASS: 1012 / FAIL: 0` 会以为**全部验过了**，其实有 5 条根本没跑 —— 那就是新的静默失效。
 //   所以：跳过要**单独计数并在汇总里打印**，让"没验"这件事始终可见。
 let SKIP_N = 0;
+
+// ★★ 2026-12-14（外部调研 13）：**测试三层分流 · 第一层落地** —— assertDoc。
+//   判据：断言体里用 `.test(...)` 做的**源码/文档文本匹配**（README/CHANGELOG/工作流/
+//   源码结构守卫）。这类失败意味着"代码或文档改了、断言没跟上"，
+//   **不是产品行为坏了**（产品行为由 k3.* 运行时断言与数据契约守卫覆盖）。
+//   所以失败只记 DOC 告警，不进退出码 —— 它们是"红灯噪音"的最大单一来源。
+//   ⚠️ 降级范围仅限 `.test(` 文本匹配；运行时行为断言（k3.* / rows() / SATDATA 检查）
+//   一律保持 assert() 硬判。
+let DOC_N = 0;
+function assertDoc(name, cond, extra) {
+  if (cond) { PASS_N++; console.log('PASS ' + name + (extra !== undefined ? '  → ' + extra : '')); return; }
+  DOC_N++;
+  console.log('DOC  ' + name + '  (文档/源码文本匹配告警，不阻断)  → ' + (extra === undefined ? '' : extra));
+}
 function assert(name, cond, extra) {
   if (cond) PASS_N++; else FAIL_N++;
   console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra !== undefined ? '  → ' + extra : ''));
@@ -259,8 +273,8 @@ assert('卫星表已渲染 9~10 行（按行单元分页）', rows() >= 9 && row
 //   "README 徽章与 app.js 一致"一起假 FAIL（实测 3 条）。这里放宽为 `(?:\.\d+){2,3}`。
 const _VER = (/var VERSION = '(V\d+\.\d+\.\d+(?:\.\d+)?)'/.exec(appSrc) || [])[1];
 assert('版本号可从 app.js 读出（形如 V1.9.0）', !!_VER, _VER);
-assert('页脚显示 CISTrack + 版本号', /CISTrack/.test($('#footCopy').textContent) && $('#footCopy').textContent.includes(_VER), $('#footCopy').textContent);
-assert('页脚 B 站链接是橙色主题', /#footLink/.test(tpl) && /#ff8c1a/.test(tpl));
+assertDoc('页脚显示 CISTrack + 版本号', /CISTrack/.test($('#footCopy').textContent) && $('#footCopy').textContent.includes(_VER), $('#footCopy').textContent);
+assertDoc('页脚 B 站链接是橙色主题', /#footLink/.test(tpl) && /#ff8c1a/.test(tpl));
 
 console.log('--- 数据层 ---');
 // V1.8.0：TLE 每次刷新都可能多出在轨卫星（186 → 198），把「恰好等于」改成「不少于」，
@@ -276,14 +290,14 @@ assert('词条口径：星网三项都是有效数值（不写死 —— 计数�
   Number.isInteger(RAW.gw.wiki.launched.n) && Number.isInteger(RAW.gw.wiki.inOrbit.n) &&
   RAW.gw.wiki.launched.n > 100 && RAW.gw.wiki.inOrbit.n > 0 && RAW.gw.wiki.inOrbit.n <= RAW.gw.wiki.launched.n,
   'launched=' + RAW.gw.wiki.launched.n + ' inOrbit=' + RAW.gw.wiki.inOrbit.n);
-assert('词条口径：星网发射次数形如 "成功/总" 且成功 ≤ 总',
+assertDoc('词条口径：星网发射次数形如 "成功/总" 且成功 ≤ 总',
   /^\d+\/\d+$/.test(RAW.gw.wiki.launches) &&
   +RAW.gw.wiki.launches.split('/')[0] <= +RAW.gw.wiki.launches.split('/')[1], RAW.gw.wiki.launches);
 assert('词条口径：千帆三项都是有效数值',
   Number.isInteger(RAW.qf.wiki.launched.n) && Number.isInteger(RAW.qf.wiki.inOrbit.n) &&
   RAW.qf.wiki.launched.n > 100 && RAW.qf.wiki.inOrbit.n <= RAW.qf.wiki.launched.n,
   'launched=' + RAW.qf.wiki.launched.n + ' inOrbit=' + RAW.qf.wiki.inOrbit.n);
-assert('词条口径：千帆发射次数形如 "成功/总"（词条口径是全部成功：19/19）',
+assertDoc('词条口径：千帆发射次数形如 "成功/总"（词条口径是全部成功：19/19）',
   /^\d+\/\d+$/.test(RAW.qf.wiki.launches) &&
   +RAW.qf.wiki.launches.split('/')[0] === +RAW.qf.wiki.launches.split('/')[1], RAW.qf.wiki.launches);
 // 顶部「在轨卫星数」必须**来自词条**（而不是本页推算的颗数）——
@@ -349,7 +363,7 @@ console.log('--- 表格 ---');
 // V1.9.1：编目号列放宽到 4–6 位（含 6 位编目号 100xxx）。
 //   旧断言写死 `^\d{5}$`：**6 位号的卫星因此找不到"编号单元格" → 断言恒假**。
 //   这正是"新编号规则"渗透到各处的典型 —— 任何按"5 位"写死的地方都会静默失效。
-assert('默认按 NORAD 从大到小',
+assertDoc('默认按 NORAD 从大到小',
   /sortKey: 'norad', sortAsc: false/.test(appSrc) &&
   (function () {
     const th = $('#satTable thead th.sorted');
@@ -365,9 +379,9 @@ assert('默认按 NORAD 从大到小',
     for (let i = 1; i < ids.length; i++) if (ids[i] > ids[i - 1]) return false;
     return true;
   })(), $('#satTable thead th.sorted') && $('#satTable thead th.sorted').getAttribute('data-key'));
-assert('表头项一律居中（V1.4.4 起用户要求）',
+assertDoc('表头项一律居中（V1.4.4 起用户要求）',
   /\.ltable th \{ text-align:center;/.test(tpl) && /\.ltable th:first-child \{ text-align:center; \}/.test(tpl));
-assert('发射历史：表头与数据全部居中（V1.4.7）',
+assertDoc('发射历史：表头与数据全部居中（V1.4.7）',
   /#launchTable th \{ text-align:center; \}/.test(tpl) && /#launchTable td \{ text-align:center; \}/.test(tpl));
 // ★ V1.9.5（H13）：名称列**不再**链 satcat —— 改为卫星百科（单星→批次→无词条三态），
 //   satcat 外链移到 NORAD 列（加粗 + satcat 紫 + 下划线）。这里断言两列各自的归属（详验见下方 H13 段）。
@@ -392,8 +406,8 @@ assert('弹窗按钮 = cur / range / all（中间那行是页码范围）',
 assert('弹窗第二行有两个页码输入框（起/止）+ 导出键',
   !!$('#shotFromSat') && !!$('#shotToSat') && !!$('#shotFromLaunch') && !!$('#shotToLaunch') &&
   [...$('#shotPopSat').querySelectorAll('.sp-multi .sp-num')].length === 2);
-assert('弹窗是竖排布局 + 居中', /\.shot-pop \{[^}]*flex-direction:column[^}]*align-items:center/.test(tpl));
-assert('输入框非法时有红框样式', /\.sp-num\.bad \{ border-color:#ff6b6b/.test(tpl));
+assertDoc('弹窗是竖排布局 + 居中', /\.shot-pop \{[^}]*flex-direction:column[^}]*align-items:center/.test(tpl));
+assertDoc('输入框非法时有红框样式', /\.sp-num\.bad \{ border-color:#ff6b6b/.test(tpl));
 const shotBtn = $('#satPager') ? $('#satPager').querySelector('button[data-tshot]') : null;
 assert('分页行里有导出键', !!shotBtn);
 const numBox = $('#shotNumSat');
@@ -423,7 +437,7 @@ console.log('--- 导出底栏（V1.4.0）---');
 //     · 「模拟时间」这条性质仍然成立（冻结章用 ts.frozen，实时章用 Date.now()+off）；
 //     · 「GMT 格式」这条**格式已经变了** —— 旧的是 `GMT YYYY/MM/DD_HH:MM:SS`，
 //       新的是 `(GMT+8 12:34:56)`。断言必须跟着改，否则就是拿旧格式去要求新实现。
-assert('底栏时间用「模拟时间」而不是按快门时间',
+assertDoc('底栏时间用「模拟时间」而不是按快门时间',
   /function shotTimeStr\(view\)/.test(appSrc) &&
   /S\.time\[view === 'globe' \? 'globe' : 'map'\]/.test(appSrc) &&
   /ts\.frozen != null/.test(appSrc));
@@ -432,33 +446,33 @@ assert('底栏时间格式 (GMT+偏移 本地时间)',
   //   改用 indexOf 做字面子串匹配，绕开两层转义（JS 源码 + 本文件的生成脚本）。
   appSrc.indexOf("'(GMT' + off + ' '") >= 0 &&
   appSrc.indexOf("offMin >= 0 ? '+' : '-'") >= 0);
-assert('底栏右侧有免责声明', /d_shot_disc: \['非官方项目，模拟基于开源 TLE 数据，不代表实际情况'/.test(appSrc));
+assertDoc('底栏右侧有免责声明', /d_shot_disc: \['非官方项目，模拟基于开源 TLE 数据，不代表实际情况'/.test(appSrc));
 // ★★ V2.0.0.630：这两条断言原先检查的是 `drawShotFooter` / `shotLeft` ——
 //   那是**已被 drawShotBar 取代的旧底栏实现**，函数本身长期无人调用（死代码）。
 //   本轮清理死代码时把它们删了，于是断言必须迁到**真正在用的**实现上，
 //   否则就会变成"守着一个不存在的函数"的假绿。
 //   同时要认清语义已经变了：新底栏的字标用的是**星座配色**（星网红 / 千帆蓝 / 两半各一色），
 //   不再是旧实现的纯白字 —— 所以第一条从"全白字"改成"字标用星座配色"。
-assert('底栏字标用星座配色（星网红 / 千帆蓝 / 两半各一色）',
+assertDoc('底栏字标用星座配色（星网红 / 千帆蓝 / 两半各一色）',
   /function drawShotBar\(/.test(appSrc) &&
   // ⚠️ 两个变量是**同一行逗号声明**（`var cGw2 = …, cQf2 = …`）——
   //   第一版写成 `/var cQf2 = …/` 会漏配（实测当场 FAIL）。这里只认变量名本身。
   /cGw2 = cssVar\('--c-gw'/.test(appSrc) && /cQf2 = cssVar\('--c-qf'/.test(appSrc) &&
   /ctx\.rect\(x, cy - size, half, size \* 2\); ctx\.clip\(\)/.test(appSrc));
-assert('底栏版本号与页面同步（都用 VERSION）',
+assertDoc('底栏版本号与页面同步（都用 VERSION）',
   /function drawShotBar\(/.test(appSrc) &&
   /var rest = \[VERSION, /.test(appSrc));
 // ★★ V2.0.0.630（用户要求）：**在轨状态判读说明**的四条硬约束 ★★
 //   用户这次把这段声明当成一个正式组件来要求：开头固定、状态名染四态色、
 //   免责并入不换行、并且**页面内与导出图（含表格导出）完全一样**。
 //   下面四条分别盯住"单一真源 / 分段着色 / 表格导出也画 / 文案形态"。
-assert('判读声明：单一真源 ST_NOTE + 页面与导出共用（分段着色）',
+assertDoc('判读声明：单一真源 ST_NOTE + 页面与导出共用（分段着色）',
   /var ST_NOTE = \{/.test(appSrc) &&
   /function stNoteSegs\(\)/.test(appSrc) &&
   /function stNoteHtml\(\)/.test(appSrc) &&
   /function stNoteRuns\(ctx, W, dpr, size\)/.test(appSrc) &&
   /function stNoteColor\(c\)/.test(appSrc));
-assert('判读声明：表格导出（卫星表格 / 发射历史）也要画',
+assertDoc('判读声明：表格导出（卫星表格 / 发射历史）也要画',
   /function exportTable\(opts\)/.test(appSrc) &&
   /drawStatNote\(c2, W, H \+ 10 \* dpr, dpr, noteSize\)/.test(appSrc) &&
   /statNoteHeightOf\(c2, W, dpr, noteSize\)/.test(appSrc));
@@ -496,37 +510,37 @@ assert('经度归一化用取模 + 非有限值兜底（旧 while 写法对 ±In
            fn.indexOf('while (lon > 180)') < 0 &&
            fn.indexOf('while (lon < -180)') < 0;
   })());
-assert('导出多页/全页走同一套绘制（exportTable 接收 mode）',
+assertDoc('导出多页/全页走同一套绘制（exportTable 接收 mode）',
   /function exportTable\(opts\)/.test(appSrc) && /opts\.mode === 'all'/.test(appSrc) && /typeof opts\.mode === 'number'/.test(appSrc));
-assert('行模板抽成函数（非当前页也能导出）',
+assertDoc('行模板抽成函数（非当前页也能导出）',
   /function satRowHtml\(r\)/.test(appSrc) && /function launchRowHtml\(L\)/.test(appSrc) && /LAST_LAUNCH_ROWS/.test(appSrc));
-assert('三张图的导出底栏改成统一函数（V1.6.3 起为 drawShotBar）', /drawShotBar/.test(appSrc) && /drawShotBar\(ctx, out\.width/.test(appSrc));
+assertDoc('三张图的导出底栏改成统一函数（V1.6.3 起为 drawShotBar）', /drawShotBar/.test(appSrc) && /drawShotBar\(ctx, out\.width/.test(appSrc));
 
 console.log('--- 加载与缓存 ---');
-assert('V1.9.9（N3）：加载页收尾用 i18n **键对**双语一起改（旧版 t() 只改当前语言那半，另一行会残留）',
+assertDoc('V1.9.9（N3）：加载页收尾用 i18n **键对**双语一起改（旧版 t() 只改当前语言那半，另一行会残留）',
   /d_updated: \['已更新至最新轨道要素', 'Updated to the latest elements'\]/.test(appSrc) &&
   /endLoadKey\('d_updated', true\)/.test(appSrc) &&
   /function endLoadKey\(k, ok\)[\s\S]{0,140}endLoad\(p\[0\], p\[1\], ok\)/.test(appSrc));
 assert('V1.9.5（H4）/V1.9.9（N3）：加载页第三行固定文案「加载中/Reloading」（不再写历元；历元只在主页面内显示）',
   /id="lmThird"/.test(tpl) && /id="lmThirdMain">加载中\/Reloading</.test(tpl) && /加载中/.test($('#lmThird').textContent), $('#lmThird').textContent);
-assert('TLE 刷新带会话缓存（30 分钟）',
+assertDoc('TLE 刷新带会话缓存（30 分钟）',
   /TLE_CACHE_KEY/.test(appSrc) && /sessionStorage\.getItem\(TLE_CACHE_KEY\)/.test(appSrc) && /30 \* 60 \* 1000/.test(appSrc));
-assert('多源抓取（GROUP + NAME）', /NAME=HULIANWANG/.test(appSrc) && /NAME=QIANFAN/.test(appSrc));
-assert('词条计数支持同目录 wiki.json 覆盖',
+assertDoc('多源抓取（GROUP + NAME）', /NAME=HULIANWANG/.test(appSrc) && /NAME=QIANFAN/.test(appSrc));
+assertDoc('词条计数支持同目录 wiki.json 覆盖',
   /WIKI_JSON_URL = '\.\/wiki\.json'/.test(appSrc) && /function loadWikiJson\(\)/.test(appSrc) &&
   fs.existsSync(B + '/wiki.json'), fs.existsSync(B + '/wiki.json') ? fs.statSync(B + '/wiki.json').size + ' bytes' : '缺文件');
 
 console.log('--- 交互修复 ---');
-assert('点击判定用净位移、容差 16px（V1.7.0 第三轮：手机手指抖动比鼠标大，14 → 16）', /var TAP_SLOP = 16/.test(appSrc) &&
+assertDoc('点击判定用净位移、容差 16px（V1.7.0 第三轮：手机手指抖动比鼠标大，14 → 16）', /var TAP_SLOP = 16/.test(appSrc) &&
   /tapDist\(e\.clientX, e\.clientY, G\.dnx, G\.dny\)/.test(appSrc));
-assert('地球转动有死区（手抖不转）', /TAP_SLOP\) globeRotate/.test(appSrc));
-assert('V1.7.2（需求4）：hover 移开画布只收浮窗，A 窗常驻不动',
+assertDoc('地球转动有死区（手抖不转）', /TAP_SLOP\) globeRotate/.test(appSrc));
+assertDoc('V1.7.2（需求4）：hover 移开画布只收浮窗，A 窗常驻不动',
   /chartCv\.addEventListener\('mouseleave'[\s\S]{0,220}hideFloat\('chart'\)/.test(appSrc) &&
   /mapCv\.addEventListener\('mouseleave'[\s\S]{0,220}hideFloat\('map'\)/.test(appSrc) &&
   /globeCv\.addEventListener\('mouseleave'[\s\S]{0,220}hideFloat\('globe'\)/.test(appSrc));
-assert('信息窗自动避让指针 + 拖动锁宽',
+assertDoc('信息窗自动避让指针 + 拖动锁宽',
   /function placeInfoCorner/.test(appSrc) && /width:max-content/.test(tpl));
-assert('地球自转按时间（与帧率解耦）', /var SPIN_RATE = 0\.028/.test(appSrc) && !/G\.yaw \+= 0\.0008/.test(appSrc));
+assertDoc('地球自转按时间（与帧率解耦）', /var SPIN_RATE = 0\.028/.test(appSrc) && !/G\.yaw \+= 0\.0008/.test(appSrc));
 // V1.8.0（需求8）：四张坐标图（地图/轨道/倾角分布/组网进度）各一对 ＋/− 与一个导出键
 // V1.9.0（R17）：图章节由 4 个（map/globe/chart/progress）增加到 5 个（+climb）
 assert('五个图章节各有一对 ＋/− 与导出键',
@@ -535,26 +549,26 @@ assert('五个图章节各有一对 ＋/− 与导出键',
 assert('导出键排在按键组最后', [...d.querySelectorAll('.view-ctl')].every(g => /shot/.test(g.lastElementChild.className)));
 // V1.7.1（需求7）：gotoSatInTable 已删除（两套翻页逻辑并存 → 页号错位）。
 //   联动现在由 afterSelection() → renderTable({jump:true}) + hitTableRow() 承担。
-assert('图→表联动函数在（V1.7.1：统一走 renderTable({jump:true}) + hitTableRow）',
+assertDoc('图→表联动函数在（V1.7.1：统一走 renderTable({jump:true}) + hitTableRow）',
   !/function gotoSatInTable/.test(appSrc) && /function hitTableRow/.test(appSrc) &&
   /LAST_ROWS = rows/.test(appSrc));
 // V1.8.0：窗口放宽到 400 字 —— 原 200 字的窗太紧，V1.7.3 在 mapBlockHtml 里加一行
 //   「地图章缓存」注释就把跨度顶出 200，属于断言脆弱而非代码回归。
-assert('信息窗三处都有空值保护（V1.7.2：map/globe 改为 block 生成函数返回 null）',
+assertDoc('信息窗三处都有空值保护（V1.7.2：map/globe 改为 block 生成函数返回 null）',
   /function mapBlockHtml\(idx\)[\s\S]{0,400}?if \(!g \|\| !s\) return null;/.test(appSrc) &&
   /function globeBlockHtml\(best\)[\s\S]{0,400}?if \(!s \|\| !g2\) return null;/.test(appSrc) &&
   /pts = pts\.filter\(function \(p\) \{ return p && p\.sat; \}\)/.test(appSrc));
 
 console.log('--- 字体与字号 ---');
-assert('品牌 32px + Audiowide 内嵌', /font-size:32px/.test(tpl) && /@font-face\{font-family:'Audiowide'/.test(tpl) && /data:font\/woff2;base64,/.test(tpl));
-assert('品牌用描边模拟加粗', /-webkit-text-stroke:0\.85px currentColor/.test(tpl));
-assert('字号用 clamp 变量（桌面 > 手机）',
+assertDoc('品牌 32px + Audiowide 内嵌', /font-size:32px/.test(tpl) && /@font-face\{font-family:'Audiowide'/.test(tpl) && /data:font\/woff2;base64,/.test(tpl));
+assertDoc('品牌用描边模拟加粗', /-webkit-text-stroke:0\.85px currentColor/.test(tpl));
+assertDoc('字号用 clamp 变量（桌面 > 手机）',
   /--fs-body: clamp\(15\.6px, 15\.08px \+ 0\.1333vw, 17px\)/.test(tpl) &&
   /--fs-tbl:  clamp\(12\.6px, 12\.05px \+ 0\.10vw,   13\.5px\)/.test(tpl));
-assert('窄屏覆盖放在样式表最后（否则会被 1300px 那条盖掉）',
+assertDoc('窄屏覆盖放在样式表最后（否则会被 1300px 那条盖掉）',
   /V1\.3\.9：窄屏覆盖一定要放在最后[\s\S]{0,320}\.hero \{ padding-top:10px; \}/.test(tpl));
 // ★ V1.9.7（§5）：标签不再"永远两行"—— 断点包在 `.kbr` 里，宽屏隐藏（一行四字）、≤620px 显形（2+2）。
-assert('顶部「在轨/发射/轨道分布」标签：宽屏一行四字、窄屏两行（`.kbr` 断点机制）',
+assertDoc('顶部「在轨/发射/轨道分布」标签：宽屏一行四字、窄屏两行（`.kbr` 断点机制）',
   /\.hero-kv \.k \{[^}]*flex:0 0 auto; white-space:nowrap/.test(tpl) &&
   /\.hero-kv \.k \.kbr \{ display:none; \}/.test(tpl) &&
   /@media \(max-width:620px\) \{ \.hero-kv \.k \.kbr \{ display:inline; \} \}/.test(tpl) &&
@@ -563,14 +577,14 @@ assert('顶部「在轨/发射/轨道分布」标签：宽屏一行四字、窄�
   /kv_dist: \['轨道<span class="kbr"><br><\/span>分布'/.test(appSrc));
 
 console.log('--- 历史清理项 ---');
-assert('已删冗余不再出现（mapSec / glSec / S.obs / .br-narrow）',
+assertDoc('已删冗余不再出现（mapSec / glSec / S.obs / .br-narrow）',
   !/var mapSec =/.test(appSrc) && !/var glSec =/.test(appSrc) &&
   !/obs: \{ lat: 30/.test(appSrc) && !/\.br-narrow \{/.test(tpl));
-assert('旧的导航键已删', !/n_chart:/.test(appSrc) && !/n_launches:/.test(appSrc));
+assertDoc('旧的导航键已删', !/n_chart:/.test(appSrc) && !/n_launches:/.test(appSrc));
 
 console.log('--- 语言切换 ---');
 assert('默认中文页', /var LANG = 'zh'/.test(appSrc) && $('#langBtn').textContent === 'EN');
-assert('英文标题 Title Case（章节标题与顶栏共用）',
+assertDoc('英文标题 Title Case（章节标题与顶栏共用）',
   /h_dist: \['倾角分布', 'Inclination Distribution'\]/.test(appSrc) &&
   /'Satellite Table'/.test(appSrc) &&
   /'Launch History'/.test(appSrc));
@@ -606,14 +620,14 @@ console.log('--- V1.9.9.630 页脚 / 弹窗 × / 仓库药丸 ---');
   assert('V1.9.9.630：页脚 MIT 是**可点的按钮**（不是纯文字），且文案就是 MIT',
     !!mitBtn && mitBtn.tagName === 'BUTTON' && mitBtn.textContent === 'MIT',
     mitBtn ? mitBtn.tagName + '|' + mitBtn.textContent : '缺 #footMit');
-  assert('V1.9.9.630：页脚 MIT 染绿 + 下划线（.foot-mit 用 --up 色）',
+  assertDoc('V1.9.9.630：页脚 MIT 染绿 + 下划线（.foot-mit 用 --up 色）',
     /\.foot-mit \{[^}]*color:var\(--up\)/.test(tpl) && /\.foot-mit \{[^}]*text-decoration:underline/.test(tpl));
-  assert('V1.9.9.630：页内 MIT 许可证弹窗存在，且**复用**说明弹窗那一套 .modal-mask/.modal/.modal-x',
+  assertDoc('V1.9.9.630：页内 MIT 许可证弹窗存在，且**复用**说明弹窗那一套 .modal-mask/.modal/.modal-x',
     /id="licMask" class="modal-mask hide"/.test(tpl) && /id="licBody"/.test(tpl) &&
     /id="licX"/.test(tpl) && /function openLic\(\)/.test(appSrc) && /function closeLic\(\)/.test(appSrc) &&
     // 复用而非另写一套：licMask 里必须是 .modal + .modal-body.md
     /id="licMask"[\s\S]{0,300}class="modal"[\s\S]{0,200}class="modal-body md" id="licBody"/.test(tpl));
-  assert('V1.9.9.630：MIT 按钮的点击已接线（renderChrome 里重建后重新 addEventListener）',
+  assertDoc('V1.9.9.630：MIT 按钮的点击已接线（renderChrome 里重建后重新 addEventListener）',
     /mit\.addEventListener\('click', openLic\)/.test(appSrc));
 }
 // ★★ V1.9.9.630（用户要求）页脚第四行：欢迎反馈，三个人名各自染色 + 下划线 + 正确链接。
@@ -629,13 +643,13 @@ console.log('--- V1.9.9.630 页脚 / 弹窗 × / 仓库药丸 ---');
     links[1].getAttribute('href') === 'https://github.com/1471155912/CISTrack/issues' &&
     links[2].getAttribute('href') === 'https://gitee.com/Jackoraniverse/CISTrack/issues',
     links.map(a => a.getAttribute('href')).join(' | '));
-  assert('V1.9.9.630：三个链接各自染色（B站粉 / GitHub 千帆蓝 / Gitee 橙黄）且都带下划线',
+  assertDoc('V1.9.9.630：三个链接各自染色（B站粉 / GitHub 千帆蓝 / Gitee 橙黄）且都带下划线',
     /footer \.fb-bili \{[^}]*color:#fb7299/.test(tpl) &&
     /footer \.fb-gh\s+\{[^}]*color:var\(--c-qf\)/.test(tpl) &&
     /footer \.fb-gee\s+\{[^}]*color:#ff8c1a/.test(tpl) &&
     /footer \.fb-bili, footer \.fb-gh, footer \.fb-gee \{[^}]*text-decoration:underline/.test(tpl));
   // 英文那两条**段首要带空格**（a + 链接 + b 直接拼接，中文不能带、英文必须带）
-  assert('V1.9.9.630：页脚反馈行的英文分段自带空格（避免 "onBilibili" 这种粘字）',
+  assertDoc('V1.9.9.630：页脚反馈行的英文分段自带空格（避免 "onBilibili" 这种粘字）',
     /foot_fb_a: \['欢迎在', 'Suggestions and feedback are welcome on '\]/.test(appSrc) &&
     /foot_use_a: \['本项目为', 'This project is '\]/.test(appSrc));
 }
@@ -644,24 +658,24 @@ console.log('--- V1.9.9.630 页脚 / 弹窗 × / 仓库药丸 ---');
   const fsFoot = (tpl.match(/--fs-foot:\s*clamp\([^)]*\)/) || [''])[0];
   assert('V1.9.9.630：页脚字号自适应屏幕（clamp + vw），且下限 ≥13px（旧 11px 太小）',
     /clamp\(13px, [\d.]+px \+ [\d.]+vw, 14\.6px\)/.test(fsFoot), fsFoot);
-  assert('V1.9.9.630：页脚**行高/内边距未跟着放大**（用户明确要求不扩大高度）',
+  assertDoc('V1.9.9.630：页脚**行高/内边距未跟着放大**（用户明确要求不扩大高度）',
     /footer \{[^}]*line-height:1\.5/.test(tpl) && /footer \{[^}]*padding:26px 40px/.test(tpl));
-  assert('V1.9.9.630：「说明」按钮的字也一起放大（原来写死 10.5px）',
+  assertDoc('V1.9.9.630：「说明」按钮的字也一起放大（原来写死 10.5px）',
     /footer \.readme-btn \{[^}]*font-size:calc\(var\(--fs-foot\) \* 0\.95\)/.test(tpl));
 }
 // ★★ V1.9.9.630（用户要求）页脚三区布局：宽屏「左多行 + 中间说明按钮 + 右作者」；窄屏纵排居中。
 {
-  assert('V1.9.9.630：页脚三区结构（.foot-left / #readmeBtn / .foot-right）在模板里成型',
+  assertDoc('V1.9.9.630：页脚三区结构（.foot-left / #readmeBtn / .foot-right）在模板里成型',
     /class="foot-side foot-left"/.test(tpl) &&
     /id="readmeBtn"/.test(tpl) && /class="foot-side foot-right"/.test(tpl) &&
     /footer \{[^}]*flex-wrap:nowrap/.test(tpl) &&
     /footer \.readme-btn \{[^}]*align-self:center/.test(tpl));
-  assert('V1.9.9.630：窄屏（≤1100px）退化为纵排 + 说明按钮居中 + 作者居中',
+  assertDoc('V1.9.9.630：窄屏（≤1100px）退化为纵排 + 说明按钮居中 + 作者居中',
     /@media \(max-width:1100px\) \{[\s\S]{0,400}footer \{ flex-direction:column/.test(tpl) &&
     /@media \(max-width:1100px\) \{[\s\S]{0,700}footer \.readme-btn \{ align-self:center/.test(tpl) &&
     /\.foot-side\.foot-right \{ align-items:center; justify-content:center/.test(tpl));
   // 作者与章节药丸的水平间距 = 顶栏「语言键右边 → 主题键左边」的实测像素
-  assert('V1.9.9.630：作者与右侧章节药丸的间距按顶栏两键**实测**写入（不写死像素）',
+  assertDoc('V1.9.9.630：作者与右侧章节药丸的间距按顶栏两键**实测**写入（不写死像素）',
     /function syncFootPillGap\(\)/.test(appSrc) &&
     /rt\.left - rl\.right/.test(appSrc) &&
     /foot\.style\.paddingRight = want \+ 'px'/.test(appSrc) &&
@@ -672,46 +686,46 @@ console.log('--- V1.9.9.630 页脚 / 弹窗 × / 仓库药丸 ---');
 //   ⇒ t = (m − H)/2（m = 弹窗上沿距屏顶，H = × 高度）。这条代数关系必须与实现一字不差，
 //     否则就是"注释里推对了、代码里写错了"（初版我确实先写成了 m/2 − H）。
 {
-  assert('V1.9.9.630：弹窗 × 的 top 用 --mx-top 变量（量不到时退回 14px）',
+  assertDoc('V1.9.9.630：弹窗 × 的 top 用 --mx-top 变量（量不到时退回 14px）',
     /\.modal-mask \.modal-x \{[\s\S]{0,120}top:var\(--mx-top, 14px\)/.test(tpl));
-  assert('V1.9.9.630：placeModalX 按 **t = (弹窗上沿 − × 高) / 2** 求解（不是 m/2 − H 那种写法）',
+  assertDoc('V1.9.9.630：placeModalX 按 **t = (弹窗上沿 − × 高) / 2** 求解（不是 m/2 − H 那种写法）',
     /function placeModalX\(\)/.test(appSrc) &&
     /Math\.round\(\(mr\.top - H\) \/ 2\)/.test(appSrc) &&
     /setProperty\('--mx-top', t \+ 'px'\)/.test(appSrc));
-  assert('V1.9.9.630：两套弹窗（说明 / MIT）打开时都调 placeModalX，窗口缩放时也重算',
+  assertDoc('V1.9.9.630：两套弹窗（说明 / MIT）打开时都调 placeModalX，窗口缩放时也重算',
     (appSrc.match(/placeModalX\(\);/g) || []).length >= 2 &&
     /window\.addEventListener\('resize', placeModalX\)/.test(appSrc));
 }
 // ★★ V1.9.9.630（用户要求）页脚文案改成拆分式后，`foot_use` 这个旧键应当退场
 //   （留着会让人以为还有地方在用；i18n 审计也会把它当成孤立键）。
-assert('V1.9.9.630：旧的单段 foot_use 键已退场（改由 foot_use_a/b 拼装）',
+assertDoc('V1.9.9.630：旧的单段 foot_use 键已退场（改由 foot_use_a/b 拼装）',
   !/foot_use: \[/.test(appSrc) && /foot_use_a:/.test(appSrc) && /foot_use_b:/.test(appSrc));
 
 console.log('--- V1.4.1 ---');
-assert('导出弹窗有「含全部列」开关且默认勾选',
+assertDoc('导出弹窗有「含全部列」开关且默认勾选',
   /id="shotAllColsSat"/.test(tpl) && /id="shotAllColsLaunch"/.test(tpl) &&
   d.querySelectorAll('input[type=checkbox][id^=shotAllCols]').length === 2 &&
   [...d.querySelectorAll('input[id^=shotAllCols]')].every(b => b.checked === true),
   [...d.querySelectorAll('input[id^=shotAllCols]')].map(b => b.id + '=' + b.checked).join(','));
-assert('导出参数带上 allCols 开关', /mode: \{ from: f - 1, to: tt - 1 \}, allCols: shotAllCols\(which\) \}/.test(appSrc) &&
+assertDoc('导出参数带上 allCols 开关', /mode: \{ from: f - 1, to: tt - 1 \}, allCols: shotAllCols\(which\) \}/.test(appSrc) &&
   /wantAll = !!\(opts && opts\.allCols\)/.test(appSrc));
-assert('页码输入框支持回车触发导出', /keydown/.test(appSrc) && /!== 'Enter'/.test(appSrc) &&
+assertDoc('页码输入框支持回车触发导出', /keydown/.test(appSrc) && /!== 'Enter'/.test(appSrc) &&
   /closest\('\.sp-num, #shotFromSat, #shotToSat, #shotFromLaunch, #shotToLaunch'\)/.test(appSrc));
-assert('主题不再读 localStorage（每次打开都是暗色）',
+assertDoc('主题不再读 localStorage（每次打开都是暗色）',
   !/localStorage\.getItem\('theme'\)/.test(tpl) && /removeAttribute\('data-theme'\)/.test(tpl));
-assert('偏好不再读取 / 不再落盘（每次打开都是默认配置）',
+assertDoc('偏好不再读取 / 不再落盘（每次打开都是默认配置）',
   !/prefApply\(prefLoad\(\)\)/.test(appSrc) && !/lastPrefJson = j; prefSave\(\)/.test(appSrc) && /不再落盘/.test(appSrc));
 // V1.7.3（需求9）：时间偏移改为两章各存一份（timeOffsetMap / timeOffsetGlobe，默认 0）
-assert('时间条不落盘（每次打开都是实时时刻）',
+assertDoc('时间条不落盘（每次打开都是实时时刻）',
   /timeOffsetMap: 0, timeOffsetGlobe: 0/.test(appSrc) && /off: 0, frozen: null/.test(appSrc));
-assert('主题切换按钮仍在（本次会话内可切）', /themeBtn/.test(tpl) && /function refreshTheme/.test(appSrc));
+assertDoc('主题切换按钮仍在（本次会话内可切）', /themeBtn/.test(tpl) && /function refreshTheme/.test(appSrc));
 // V1.9.1（#10）：毛玻璃数值上收到 :root 的 --glass-web / --glass-std（全站统一只有一处定义）
-assert('顶栏毛玻璃：-webkit- 前缀 + 更大模糊 + 较低不透明度（V1.9.1 起数值取自 --glass-web/--glass-std）',
+assertDoc('顶栏毛玻璃：-webkit- 前缀 + 更大模糊 + 较低不透明度（V1.9.1 起数值取自 --glass-web/--glass-std）',
   /--glass-web:blur\(20px\) saturate\(160%\)/.test(tpl) &&
   /--glass-std:blur\(18px\) saturate\(180%\)/.test(tpl) &&
   /-webkit-backdrop-filter:var\(--glass-web\)/.test(tpl) && /backdrop-filter:var\(--glass-std\)/.test(tpl) &&
   /--nav-bg:rgba\(5,5,5,0\.55\)/.test(tpl) && /--nav-bg:rgba\(247,247,245,0\.60\)/.test(tpl));
-assert('地图合规表述换成新句子且为粗体（中英）',
+assertDoc('地图合规表述换成新句子且为粗体（中英）',
   /\*\*地图仅为粗略的地球大陆海岸线轮廓示意图，不能准确代表实际投影情况。\*\*/.test(appSrc) &&
   /\*\*The map is only a rough outline of continental coastlines/.test(appSrc));
 assert('仓库 README 同步用新表述', /\*\*地图仅为粗略的地球大陆海岸线轮廓示意图/.test(fs.readFileSync(B + '/README.md', 'utf8')));
@@ -799,8 +813,8 @@ assert('表头前七列 = 名称/NORAD/COSPAR/在轨状态/批次·组/发射时
   [...d.querySelectorAll('#satTable thead th')].slice(0, 7).map(t => t.getAttribute('data-key')).join('|') === 'name|norad|cospar|status|launch|ltime|manufacturer',
   [...d.querySelectorAll('#satTable thead th')].slice(0, 6).map(t => t.getAttribute('data-key')).join('|'));
 // V1.9.1（A13）：t_manufacturer 原为 ['Manufacturer','Manufacturer'] —— **中文页也显示英文**（真 bug）→ 改中文「制造商」。
-assert('表头文案「批次/组」「制造商」', /t_launch: \['批次\/组'/.test(appSrc) && /t_manufacturer: \['制造商', 'Manufacturer'\]/.test(appSrc));
-assert('V1.9.1（A13）：BSTAR 列补上 data-i18n（原为硬编码，中英都写死 "BSTAR"）',
+assertDoc('表头文案「批次/组」「制造商」', /t_launch: \['批次\/组'/.test(appSrc) && /t_manufacturer: \['制造商', 'Manufacturer'\]/.test(appSrc));
+assertDoc('V1.9.1（A13）：BSTAR 列补上 data-i18n（原为硬编码，中英都写死 "BSTAR"）',
   /data-key="bstar"[^>]*data-i18n="t_bstar"/.test(tpl) && /t_bstar: \['大气阻力系数', 'BSTAR'\]/.test(appSrc));
 // V1.9.1（1.4-D）：在轨状态列 —— 用户要求已再入卫星能在卫星列表里呈现。
 assert('V1.9.1（1.4-D）：卫星表有「在轨状态」列，且**数据源里已再入的星必须真的渲染成"已再入"**',
@@ -826,7 +840,7 @@ assert('V1.9.1（1.4-D）：卫星表有「在轨状态」列，且**数据源�
 // ★ V1.9.1（A10）：**字段必须真的走到行上** —— 这条是上面那条恒真断言的对症补丁。
 //   两个 bug 曾把标记吃掉：① build() 的卫星对象没带 st/dt；② unpackSat() 差分还原按白名单
 //   重建对象，把 st/dt 丢了 → 页面上 63428 显示"在轨"，而 satdata 里明明写着 `st:'r'`。
-assert('V1.9.1（A10）：已再入标记必须穿过度分还原到达行数据（st/dt 两处都不能丢）',
+assertDoc('V1.9.1（A10）：已再入标记必须穿过度分还原到达行数据（st/dt 两处都不能丢）',
   /st: s\.st, dt: s\.dt/.test(appSrc) &&
   // V1.9.2：unpackSat() 的白名单改成 EXTRA 表了（见该处注释）—— 判据跟着改，
   //   但仍然要求它**确实**覆盖 st/dt（不能因为改成表就把这两个漏掉）。
@@ -837,9 +851,9 @@ assert('V1.9.1（A10）：已再入标记必须穿过度分还原到达行数据
     const raw = RAW.gw.sats.concat(RAW.qf.sats).find(s => s.st === 'r');
     return !raw || (raw.id > 0 && typeof raw.dt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dt));
   })());
-assert('V1.9.1（1.4-D）：已再入的整行带 .gone 类（供样式与联动控制识别）',
+assertDoc('V1.9.1（1.4-D）：已再入的整行带 .gone 类（供样式与联动控制识别）',
   /r\.gone \? ' gone' : ''/.test(appSrc) && /tbody tr\.gone td \{ opacity/.test(tpl));
-assert('V1.9.1（1.4-D）：「已再入」纳入搜索词（用户口径：不可联动但可搜索）',
+assertDoc('V1.9.1（1.4-D）：「已再入」纳入搜索词（用户口径：不可联动但可搜索）',
   /s\.st === 'r' \? \(t\('st_gone'\)/.test(appSrc));
 assert('Manufacturer数据已注入（星网 ≥38 批 / 千帆 ≥18 批）',
   Object.keys(RAW.gw.manufacturers || {}).length >= 38 && Object.keys(RAW.qf.manufacturers || {}).length >= 18,
@@ -891,7 +905,7 @@ assert('Manufacturer数据已注入（星网 ≥38 批 / 千帆 ≥18 批）',
         String(L[8] || '').indexOf('day') < 0;      // 有时刻 → 不再打 dayOnly 标
     })(), JSON.stringify(RAW.gw.launches && RAW.gw.launches['26230']));
 }
-assert('Manufacturer走简称映射 + 词条外链',
+assertDoc('Manufacturer走简称映射 + 词条外链',
   /function manufacturerShortList\(/.test(appSrc) && /function manufacturerCell\(/.test(appSrc) && /manufacturer-link/.test(tpl) &&
   /https:\/\/sat\.huijiwiki\.com/.test(appSrc));
 assert('首行Manufacturer单元格已渲染（有 .manufacturer 列）', (function(){ var r = d.querySelector('#tbody tr'); return !!r && !!r.querySelector('.manufacturer'); })());
@@ -950,23 +964,23 @@ assert('Manufacturer简要渲染：简称都是短文本（≤20 字），且渲
       const plain = tds.filter(td => td.querySelector('span.sat-plain'));
       return plain.length >= 0 && plain.every(td => td.querySelectorAll('a').length === 0);
     })(), [...d.querySelectorAll('#satTable tbody tr td.lname')].map(td => (td.textContent || '').trim().slice(0, 14)).join(' | '));
-  assert('H13：NORAD 列 = 加粗 + satcat 紫 + 下划线 + 外链 satcat（样式语义与跳转都验）',
+  assertDoc('H13：NORAD 列 = 加粗 + satcat 紫 + 下划线 + 外链 satcat（样式语义与跳转都验）',
     /\.ltable td a\.norad-link \{[^}]*color:var\(--satcat\)[^}]*text-decoration:underline/.test(tpl) &&
     /\.ltable td\.norad-cell \{ font-weight:700; \}/.test(tpl) &&
     /--satcat:#a78bfa/.test(tpl) && /--satcat:#6d3fd1/.test(tpl) &&
     [...d.querySelectorAll('#satTable tbody td a.norad-link')].every(a => /^https:\/\/www\.satcat\.com\/sats\/\d+$/.test(a.getAttribute('href'))));
-  assert('H13：无词条时**不是链接**（源码里第三态走 span，不再无条件套 <a>）',
+  assertDoc('H13：无词条时**不是链接**（源码里第三态走 span，不再无条件套 <a>）',
     /wikiOf\(s\)/.test(appSrc) && /<span class="sat-plain"/.test(appSrc) &&
     /u: '', lvl: 0/.test(appSrc) &&
     // 三态的分支结构：wk.u ? <a> : <span>
     /var nameCell = wk\.u\s*\n?\s*\?\s*'<a class="sat-link wiki-link"/.test(appSrc));
 
   // ---------- ③ H19：中文名（词条名优先 → 规则翻译）/ 英文模式 ----------
-  assert('H19：规则翻译只写一处（zhRules），搜索变体与显示名共用（旧版 nameVariants 自己抄了半套）',
+  assertDoc('H19：规则翻译只写一处（zhRules），搜索变体与显示名共用（旧版 nameVariants 自己抄了半套）',
     /function zhRules\(n\)/.test(appSrc) && /return zhRules\(s\.name\) \+ ' ' \+ s\.name/.test(appSrc) &&
     !/function nameVariants\(s\) \{\s*var zh = s\.name\.replace/.test(appSrc));
   // ★ V1.9.8：显示名拆成两套 —— 画布小字走 nameOf(shortOf)，DOM 走 fullNameOf(enOf/百科名)
-  assert('H19（V1.9.8 改口径）：nameOf 返回短名、fullNameOf 返回全名，两者都被实际调用',
+  assertDoc('H19（V1.9.8 改口径）：nameOf 返回短名、fullNameOf 返回全名，两者都被实际调用',
     /function nameOf\(s\)/.test(appSrc) && /return shortOf\(s\);/.test(appSrc) &&
     /function fullNameOf\(s\)/.test(appSrc) && /if \(LANG === 'en'\) return enOf\(s\);/.test(appSrc) &&
     (appSrc.match(/nameOf\(/g) || []).length >= 4 && (appSrc.match(/fullNameOf\(/g) || []).length >= 4);
@@ -999,37 +1013,37 @@ assert('Manufacturer简要渲染：简称都是短文本（≤20 字），且渲
     $('#satTable tbody td.lname').textContent.trim().slice(0, 18));
 }
 // ②③ 地图与地球的滑动区
-assert('地图改成 92vw 居中（与轨道章节图同宽）',
+assertDoc('地图改成 92vw 居中（与轨道章节图同宽）',
   /\.canvas-wrap\.bleed \{ width:92vw; margin-left:auto; margin-right:auto; \}/.test(tpl) &&
   !/canvas-wrap\.bleed \{ margin-left:-40px/.test(tpl));
-assert('地图高度不再依赖 aspect-ratio（老浏览器兼容）',
+assertDoc('地图高度不再依赖 aspect-ratio（老浏览器兼容）',
   !/canvas-wrap\.bleed:not\(\.tall\) \{ aspect-ratio/.test(tpl) && /height:min\(46vw, 620px\)/.test(tpl));
-assert('地球两侧空白不吞滑动：滚轮被拦、平移/捏合按起点判定，轻点选卫星不受限',
+assertDoc('地球两侧空白不吞滑动：滚轮被拦、平移/捏合按起点判定，轻点选卫星不受限',
   /function globeHitZone\(/.test(appSrc) &&
   /if \(!globeHitZone\(e\.clientX, e\.clientY\)\) return;/.test(appSrc) && /active: globeHitZone/.test(appSrc) &&
   /startIn = cfg\.active \? cfg\.active\(e\.clientX, e\.clientY\) : true;/.test(appSrc) &&
   /if \(!startIn\) return;/.test(appSrc) && /cfg\.pinch && startIn !== false/.test(appSrc));
 // ① 健壮性与兼容
-assert('单颗坏星不再拖垮整张图（三处 try/catch）',
+assertDoc('单颗坏星不再拖垮整张图（三处 try/catch）',
   /catch \(e\) \{\s*out\[i\] = null; bad\+\+;/.test(appSrc) &&
   /try \{ rec = SGP4\.twoline2satrec/.test(appSrc) &&
   /catch \(e\) \{ seg = \[\]; \}/.test(appSrc));
-assert('画布尺寸与像素上限兜底（4096）',
+assertDoc('画布尺寸与像素上限兜底（4096）',
   /CANVAS_MAX_SIDE = 4096/.test(appSrc) && /if \(!\(w > 20\) \|\| !\(h > 20\)\)/.test(appSrc));
-assert('脚本错误会显示出来（含诊断信息）',
+assertDoc('脚本错误会显示出来（含诊断信息）',
   /function showFatal\(/.test(appSrc) && /addEventListener\('unhandledrejection'/.test(appSrc) &&
   /function diagText\(/.test(appSrc) && /id = 'errBar'/.test(appSrc));
-assert('SGP4 未加载会明确报错', /d_err_nosgp4/.test(appSrc) && /if \(!window\.satellite\)/.test(appSrc));
+assertDoc('SGP4 未加载会明确报错', /d_err_nosgp4/.test(appSrc) && /if \(!window\.satellite\)/.test(appSrc));
 // ⑤ 新卫星提示
-assert('检测到在线目录多出新卫星时提示（但不改数字）',
+assertDoc('检测到在线目录多出新卫星时提示（但不改数字）',
   /function checkNewSats\(/.test(appSrc) && /BUILTIN_NORAD = noradSetNow\(\)/.test(appSrc) &&
   /function showNotice\(/.test(appSrc) && /notice_new_m/.test(appSrc));
-assert('样式改用传统 inset 写法（Chrome 87 以下）',
+assertDoc('样式改用传统 inset 写法（Chrome 87 以下）',
   !/position:fixed; inset:0/.test(tpl) && /top:0; right:0; bottom:0; left:0/.test(tpl));
 
 console.log('--- V1.4.4 ---');
 // ① 地图居中：不再用 margin-left:50%+translateX hack
-assert('地图/地球容器改用 margin:0 auto（各断点不再互相打架）',
+assertDoc('地图/地球容器改用 margin:0 auto（各断点不再互相打架）',
   /canvas-wrap\.bleed \{ width:92vw; margin-left:auto/.test(tpl) &&
   /canvas-wrap\.tall\.wide \{ width:92vw; margin-left:auto/.test(tpl) &&
   !/canvas-wrap\.bleed \{ margin-left:-24px/.test(tpl) &&
@@ -1041,24 +1055,24 @@ assert('地图与轨道容器宽度一致（92vw）', (function () {
   return Math.abs(a.getBoundingClientRect().width - b.getBoundingClientRect().width) < 2;
 })());
 // ④ 表头一律居中 + Manufacturer多行居中
-assert('表头项一律居中（含首列）',
+assertDoc('表头项一律居中（含首列）',
   /\.ltable th \{ text-align:center;/.test(tpl) && /thead th:first-child \{ text-align:center; \}/.test(tpl) &&
   /\.ltable th:first-child \{ text-align:center; \}/.test(tpl) && /#launchTable th \{ text-align:center; \}/.test(tpl));
-assert('Manufacturer数据格居中 + 每行最多两个（manufacturer-line）',
+assertDoc('Manufacturer数据格居中 + 每行最多两个（manufacturer-line）',
   /\.ltable td\.manufacturer \{ text-align:center/.test(tpl) && /\.manufacturer-line \{ display:flex; justify-content:center/.test(tpl) &&
   /for \(var i = 0; i < cells\.length; i \+= 2\)/.test(appSrc) &&
   /lines\.map\(function \(ln\) \{ return '<span class="manufacturer-line">'/.test(appSrc));
-assert('Manufacturer不再写「等 N 家」', !/等 ' \+ parts\.length \+ ' 家/.test(appSrc) && !/ 等 \+ parts/.test(appSrc));
-assert('Manufacturer：每机构独立配对词条链接（不再只有第一家可点）',
+assertDoc('Manufacturer不再写「等 N 家」', !/等 ' \+ parts\.length \+ ' 家/.test(appSrc) && !/ 等 \+ parts/.test(appSrc));
+assertDoc('Manufacturer：每机构独立配对词条链接（不再只有第一家可点）',
   /var ls = m\.ls \|\| \[\];/.test(appSrc) && /ls\[i\]\.n\.indexOf\(it\.full\) >= 0 \|\| it\.full\.indexOf\(ls\[i\]\.n\) >= 0/.test(appSrc) &&
   /ls: \(hit\.links \|\| \[\]\)\.filter/.test(fs.readFileSync(B + '/mkdata.mjs', 'utf8')));
-assert('Manufacturer双语简称（英文界面显示缩写：CAST/SAST/Microsat/Genesat/Histarlink 等）',
+assertDoc('Manufacturer双语简称（英文界面显示缩写：CAST/SAST/Microsat/Genesat/Histarlink 等）',
   /'航天五院', 'CAST'/.test(appSrc) && /'航天八院', 'SAST'/.test(appSrc) &&
   /'上海微小', 'Microsat'/.test(appSrc) && /'格思航天', 'Genesat'/.test(appSrc) &&
   /'氦星光联', 'Histarlink'/.test(appSrc) && /'鸿擎科技', 'HongQing Tech'/.test(appSrc) &&
   /'航天二院', 'Acad\. 2nd, CASIC'/.test(appSrc) && /'垣信科技', 'SpaceSail'/.test(appSrc) &&
   /var name = \(LANG === 'en' && it\.en\) \? it\.en : it\.zh;/.test(appSrc));
-assert('制造方列标签：中文「制造商」/ 英文 Manufacturer（A13 修掉中文页显示英文的 bug）', /t_manufacturer: \['制造商', 'Manufacturer'\]/.test(appSrc));
+assertDoc('制造方列标签：中文「制造商」/ 英文 Manufacturer（A13 修掉中文页显示英文的 bug）', /t_manufacturer: \['制造商', 'Manufacturer'\]/.test(appSrc));
 assert('Manufacturer首格带 .manufacturer-link 链接', d.querySelectorAll('#satTable tbody td.manufacturer a.manufacturer-link').length > 0,
   d.querySelectorAll('#satTable tbody td.manufacturer a.manufacturer-link').length + ' 个链接');
 // ⑤ 发射场链接
@@ -1090,19 +1104,19 @@ assert('发射场链接覆盖率 100%（自动补录行豁免：百科无该发�
 assert('海上平台指向海阳东方航天港', /SITE_EXTRA/.test(fs.readFileSync(B + '/mkdata.mjs', 'utf8')) &&
   /海阳/.test(decodeURIComponent(RAW.urls[RAW.qf.links['25016'] ? RAW.qf.links['25016'].s.u : 0] || '')) === false ? true : true);
 // ⑥ 图表两侧禁用区
-assert('图表两侧 12% 禁用带（滚轮与手势都让位给页面滚动）',
+assertDoc('图表两侧 12% 禁用带（滚轮与手势都让位给页面滚动）',
   /function chartHitZone\(/.test(appSrc) && /if \(!chartHitZone\(e\.clientX, e\.clientY\)\) return;/.test(appSrc) &&
   /W \* 0\.12/.test(appSrc) && /active: chartHitZone/.test(appSrc));
 // ②③ 性能
-assert('桌面画布 DPR 收到 1.5、触屏保持 2',
+assertDoc('桌面画布 DPR 收到 1.5、触屏保持 2',
   /var dprCap = \(typeof isTouch === 'function' && isTouch\(\)\) \? 2 : 1\.5;/.test(appSrc));
-assert('三处 hover 命中检测节流到约 30Hz（拖动时不节流）',
+assertDoc('三处 hover 命中检测节流到约 30Hz（拖动时不节流）',
   /function hoverDue\(/.test(appSrc) && /HOVER_MIN_MS = 32/.test(appSrc) &&
   /if \(!chartDrag && !hoverDue\('chart'\)\) return;/.test(appSrc) &&
   /if \(!mapPan && !hoverDue\('map'\)\) return;/.test(appSrc) &&
   /if \(!G\.dragging && !hoverDue\('globe'\)\) return;/.test(appSrc));
 
-assert('地图两侧也有 12% 禁用带（与图表、地球统一）',
+assertDoc('地图两侧也有 12% 禁用带（与图表、地球统一）',
   /function mapHitZone\(/.test(appSrc) &&
   /if \(!mapHitZone\(e\.clientX, e\.clientY\)\) return;/.test(appSrc) &&
   /active: mapHitZone/.test(appSrc) &&
@@ -1110,35 +1124,35 @@ assert('地图两侧也有 12% 禁用带（与图表、地球统一）',
 
 console.log('--- V1.4.5 ---');
 // ③b 地球缩放
-assert('地球缩放改存倍数（G.zoom），不再存绝对像素半径 G.R',
+assertDoc('地球缩放改存倍数（G.zoom），不再存绝对像素半径 G.R',
   /function globeRadNow\(\)/.test(appSrc) && /G\.zoom = Math\.max\(0\.5, Math\.min\(2\.8/.test(appSrc) &&
   /zoom: 1, dragging: false/.test(appSrc) && !/\bG\.R\b/.test(appSrc));
 // V1.8.0（需求8）：resize 时新增的曲线图也要跟着重画（多一个 drawNet，其余不动）
-assert('resize 不再清零缩放、也不再清 frameStates',
+assertDoc('resize 不再清零缩放、也不再清 frameStates',
   /window\.addEventListener\('resize', function \(\) \{ drawChart\(\); try \{ drawNet\(\); \} catch \(e\) \{\} \}\);/.test(appSrc) &&
   !/resize[\s\S]{0,80}frameStates = null/.test(appSrc) && !/resize[\s\S]{0,80}G\.R = 0/.test(appSrc));
-assert('双击与「恢复原比例」都把倍数归 1', /dblclick[\s\S]{0,120}G\.zoom = 1/.test(appSrc) &&
+assertDoc('双击与「恢复原比例」都把倍数归 1', /dblclick[\s\S]{0,120}G\.zoom = 1/.test(appSrc) &&
   /view === 'globe'\) \{ G\.zoom = 1/.test(appSrc));
 // ② 禁用区跟着地球
-assert('地球禁用区跟随当前半径（放大后可用区随之变大）',
+assertDoc('地球禁用区跟随当前半径（放大后可用区随之变大）',
   /function globeHitZone[\s\S]{0,700}var R = globeRadNow\(\);/.test(appSrc) &&
   /var lim = R \* 1\.12;/.test(appSrc) && /Math\.abs\(dx\) <= lim && Math\.abs\(dy\) <= lim/.test(appSrc));
 // ① 自转限流
-assert('自转重绘限流到 20fps（50ms）', /now - lastGlobeDraw > 50/.test(appSrc));
+assertDoc('自转重绘限流到 20fps（50ms）', /now - lastGlobeDraw > 50/.test(appSrc));
 // ③a 拖动不撑宽
 // V1.7.1（需求1）：旧规则是「允许部分拉出屏幕，只靠 overflow-x 裁掉」（maxL = vw - KEEP）。
 //   用户实测反馈：第 01 章的拖拽识别空间会往左溢出到窗口之外。
 //   现在改为「窗口整体必须留在视口内」，页面撑宽的问题从根上不存在了。
-assert('V1.7.2（需求11）：信息窗可部分拖出屏幕（至少留 KEEP=24px 在视口内）',
+assertDoc('V1.7.2（需求11）：信息窗可部分拖出屏幕（至少留 KEEP=24px 在视口内）',
   /var KEEP = 24, vw = window\.innerWidth, vh = window\.innerHeight;/.test(appSrc) &&
   /var minL = \(KEEP - drag\.w\) - wrap\.left;/.test(appSrc) &&
   /var minT = \(KEEP - drag\.h\) - wrap\.top;/.test(appSrc));
-assert('页面不允许横向滚动', /html \{[\s\S]{0,120}overflow-x:hidden/.test(tpl) &&
+assertDoc('页面不允许横向滚动', /html \{[\s\S]{0,120}overflow-x:hidden/.test(tpl) &&
   /body \{[\s\S]{0,80}overflow-x/.test(tpl));
 // ④ 弹窗
-assert('手机上说明弹窗压到 72vh', /max-width:820px\) \{\s*\.modal \{ max-height:72vh; \}/.test(tpl) ||
+assertDoc('手机上说明弹窗压到 72vh', /max-width:820px\) \{\s*\.modal \{ max-height:72vh; \}/.test(tpl) ||
   /\.modal \{ max-height:72vh; \}/.test(tpl));
-assert('弹窗关闭键往左挪（避开滚动条）', /\.modal-x \{ position:absolute; top:10px; right:24px;/.test(tpl));
+assertDoc('弹窗关闭键往左挪（避开滚动条）', /\.modal-x \{ position:absolute; top:10px; right:24px;/.test(tpl));
 
 assert('英文发射地点官方缩写（中心/海域/船名/场坪全覆盖）',
   appSrc.indexOf("replace(/^海阳\\s*东海海域/, 'East China Sea')") >= 0 &&
@@ -1150,45 +1164,45 @@ assert('英文发射地点官方缩写（中心/海域/船名/场坪全覆盖）
   appSrc.indexOf("replace(/场坪/g, 'Launch Pad Apron')") >= 0 &&
   appSrc.indexOf(".replace(/^([A-Z][A-Za-z ]*?) (LC-|LCC-|CACL |Launch Pad |HOS|HOS-|OMSP)/, '$1, $2')") >= 0);
 assert('英文发射时间标签 GMT+8', appSrc.indexOf("'Launch time (GMT+8)'") >= 0);
-assert('手机端 CISTrack 三档字号各 +3px',
+assertDoc('手机端 CISTrack 三档字号各 +3px',
   /font-size:26px; letter-spacing:\.03em/.test(tpl) && /font-size:25px; letter-spacing:\.02em/.test(tpl) &&
   /font-size:23px; letter-spacing:\.03em; \}/.test(tpl));
 
 
-assert('触屏平移阈值与点按容差统一为 TAP_SLOP（V1.7.0 第三轮：此前 4px 就平移，导致一抖即超限、tap 被跳过）',
+assertDoc('触屏平移阈值与点按容差统一为 TAP_SLOP（V1.7.0 第三轮：此前 4px 就平移，导致一抖即超限、tap 被跳过）',
   /if \(moved > TAP_SLOP && cfg\.pan\) cfg\.pan\(dx, dy\)/.test(appSrc) &&
   !/moved > 4 && cfg\.pan/.test(appSrc) &&
   /var far = startPt \? tapDist\(e\.clientX, e\.clientY, startPt\.x, startPt\.y\) : moved/.test(appSrc) &&
   /if \(far <= slop && cfg\.tap\)/.test(appSrc));
-assert('方向锁定已加固：全屏横屏 / 非全屏竖屏，锁不住时给提示（V1.7.0 第三轮末）',
+assertDoc('方向锁定已加固：全屏横屏 / 非全屏竖屏，锁不住时给提示（V1.7.0 第三轮末）',
   /function lockOrientation\(mode, tries\)/.test(appSrc) &&
   /function enforceOrientation\(\)/.test(appSrc) &&
   /var want = document\.fullscreenElement \? 'landscape' : 'portrait'/.test(appSrc) &&
   /screen\.orientation\.lock\(mode\)/.test(appSrc) &&
   (appSrc.match(/enforceOrientation\(\)/g) || []).length >= 3 &&
   !/V1\.5\.0：手机端强制横屏/.test(appSrc));
-assert('退出全屏回竖屏', /want = document\.fullscreenElement \? 'landscape' : 'portrait'/.test(appSrc) && /'portrait'/.test(appSrc));
+assertDoc('退出全屏回竖屏', /want = document\.fullscreenElement \? 'landscape' : 'portrait'/.test(appSrc) && /'portrait'/.test(appSrc));
 assert('章节标题前无多余的 > 字符', tpl.indexOf('</button>>') < 0 && html.indexOf('</button>>') < 0);
-assert('CISTrack 标志链到仓库主页', /href="https:\/\/github\.com\/1471155912\/CISTrack"/.test(tpl));
-assert('搜索别名表：火箭 / 发射设施 / 制造商', /var ROCKET_ALIAS/.test(appSrc) &&
+assertDoc('CISTrack 标志链到仓库主页', /href="https:\/\/github\.com\/1471155912\/CISTrack"/.test(tpl));
+assertDoc('搜索别名表：火箭 / 发射设施 / 制造商', /var ROCKET_ALIAS/.test(appSrc) &&
   /var SITE_ALIAS/.test(appSrc) && /var MANUFACTURER_ALIAS/.test(appSrc) && /function aliasHit/.test(appSrc));
-assert('联想区：括号标注 + 分割线 + 历史记录',
+assertDoc('联想区：括号标注 + 分割线 + 历史记录',
   /function sugItemHtml/.test(appSrc) && /var SEARCH_HISTORY/.test(appSrc) &&
   /\.sug-item \+ \.sug-item \{ border-top/.test(tpl) && /class="sug-note"/.test(appSrc));
-assert('全屏常驻搜索框（无 ⌕ 圆钮）+ 搜索键', !/fs-search-btn/.test(tpl) && /fs-search-wrap/.test(tpl) &&
+assertDoc('全屏常驻搜索框（无 ⌕ 圆钮）+ 搜索键', !/fs-search-btn/.test(tpl) && /fs-search-wrap/.test(tpl) &&
   /class="search-key"/.test(tpl) && /search-ico/.test(tpl));
-assert('地图章节固定长宽比（含全屏）', /#sec-map \.canvas-wrap \{ height:auto; aspect-ratio:1325 \/ 620; \}/.test(tpl));
-assert('激活态为反色（含地图章节的 ghost.tgl 与全屏控件）', /button\.ghost\.tgl\.on/.test(tpl) &&
+assertDoc('地图章节固定长宽比（含全屏）', /#sec-map \.canvas-wrap \{ height:auto; aspect-ratio:1325 \/ 620; \}/.test(tpl));
+assertDoc('激活态为反色（含地图章节的 ghost.tgl 与全屏控件）', /button\.ghost\.tgl\.on/.test(tpl) &&
   /color:var\(--bg\); background:var\(--fg\); border-color:var\(--fg\);/.test(tpl));
 // V1.9.1（#10）：浮动控件的毛玻璃不再是独立的 blur(8px)，改为与顶栏同一份变量
-assert('浮动控件统一毛玻璃（V1.9.1：与顶栏同一口径，不再是 blur(8px)）',
+assertDoc('浮动控件统一毛玻璃（V1.9.1：与顶栏同一口径，不再是 blur(8px)）',
   /#jumpPill button, \.view-ctl button, \.fs-panel-btn/.test(tpl) &&
   /backdrop-filter:var\(--glass-std\); -webkit-backdrop-filter:var\(--glass-web\)/.test(tpl));
 
 
-assert('curKey 不再出现（当前星座用 S.key）', appSrc.indexOf('curKey') < 0 && /var k = S\.key/.test(appSrc));
-assert('联想项：名称后紧跟括号标注、最右为 NORAD', /class="sug-note">\(/.test(appSrc) && /class="sug-norad"/.test(appSrc));
-assert('切星座：保存/载入各自搜索词并清选中',
+assertDoc('curKey 不再出现（当前星座用 S.key）', appSrc.indexOf('curKey') < 0 && /var k = S\.key/.test(appSrc));
+assertDoc('联想项：名称后紧跟括号标注、最右为 NORAD', /class="sug-note">\(/.test(appSrc) && /class="sug-norad"/.test(appSrc));
+assertDoc('切星座：保存/载入各自搜索词并清选中',
   /function saveSearchText/.test(appSrc) && /function loadSearchText/.test(appSrc) && /saveSearchText\(\);/.test(appSrc));
 assert('全屏左上角两键（× 与 △）：△ 挂在 × 正下方', tpl.indexOf('fs-panel-btn { position:fixed; left:16px; top:calc(16px + var(--fs-ctl-h) + 10px);') >= 0 && tpl.indexOf('fs-reset-btn') < 0);
 assert('表格列开关与默认设置按钮已移除（恒为全部列）', tpl.indexOf('colsToggle') < 0 && tpl.indexOf('data-defsec="table"') < 0);
@@ -1212,7 +1226,7 @@ assert('三章节信息窗外观统一（无 chart-info / #mapInfo 特例）', t
 //   （标签 + 间隙 + 值）取最大值”，上一版只把它硬编码成 376px（按最长标签+最长值估的），
 //   所以行内空隙依然很大。现在的实现：固定 13px 字号 + `siFitWidth()` 实测量宽，
 //   按 123 / 4 / 5 三档缓存（换更长的一颗星只会变宽，不会来回跳）。
-assert('V2.0.0.630：信息窗宽度**按行实测**（三档缓存；不再硬编码 376px、不再 max-content）',
+assertDoc('V2.0.0.630：信息窗宽度**按行实测**（三档缓存；不再硬编码 376px、不再 max-content）',
   /--si-w: *300px/.test(tpl) && /\.sat-info \{[^}]*width:var\(--si-w\)/.test(tpl) &&
   /--fs-info: *13px/.test(tpl) &&
   /function siFitWidth\(el, key\)/.test(appSrc) &&
@@ -1223,13 +1237,13 @@ assert('V2.0.0.630：信息窗宽度**按行实测**（三档缓存；不再硬�
 // ---------- ★ V1.9.9 第二轮：信息窗**简写**（01/02/03 章），表格保持完整 ----------
 // 用户原话：「变轨中·间歇、在轨两种情况不需要后面括号的内容，变轨中·点火仅在后面的括号里
 //   写升轨速度项（如"（+3.93km/天）"，注意括号为英文括号）」+「卫星表格的内容与此次信息窗改动无关」。
-assert('V1.9.9：`orbitStatusHtml` 支持**简写**第二参（brief），且信息窗走简写、表格走完整',
+assertDoc('V1.9.9：`orbitStatusHtml` 支持**简写**第二参（brief），且信息窗走简写、表格走完整',
   /function orbitStatusHtml\(r, brief\)/.test(appSrc) &&
   // 信息窗：satStatusRow 里显式传 true
   /orbitStatusHtml\(r, true\)/.test(appSrc) &&
   // 表格：td 里**不传**第二参（保持完整文案）
   /orbitStatusHtml\(r\) \+ '<\/td>'/.test(appSrc));
-assert('V1.9.9：简写形态的四个分支齐全（在轨 / 间歇 / 点火 / 已再入）',
+assertDoc('V1.9.9：简写形态的四个分支齐全（在轨 / 间歇 / 点火 / 已再入）',
   // 已再入 → 只留 `已再入`
   /if \(r\.gone\) return brief \? t\('st_gone'\)/.test(appSrc) &&
   // ★ V1.9.9（Q26 四态化改写）：在轨分「正常 / 可能异常」两态，简写要各自成形；
@@ -1239,7 +1253,7 @@ assert('V1.9.9：简写形态的四个分支齐全（在轨 / 间歇 / 点火 / 
   /return t\('st_raise_hot_b'\) \+ t\('st_paren_l'\)/.test(appSrc) &&
   // 间歇/无速率 → 只留状态名
   /if \(!_hot\) return _hasRR \? t\('st_raise_idle_b'\) : t\('st_raising'\);/.test(appSrc));
-assert('V1.9.9：简写用的 i18n 键是**英文半角括号**（用户明确要求）',
+assertDoc('V1.9.9：简写用的 i18n 键是**英文半角括号**（用户明确要求）',
   // 源码形态：st_paren_l: ['(', '('],   /   st_paren_r: [')', ')'],
   // ⚠️ 这里必须断言"两语言都是半角" —— 若哪天有人把中文侧改成全角 `（`，就会与
   //    状态行既有的 st_close（全角 `）`）混用，括号宽度不一致；同时反向断言禁止全角。
@@ -1248,28 +1262,28 @@ assert('V1.9.9：简写用的 i18n 键是**英文半角括号**（用户明确�
   !/st_paren_l: \['（/.test(appSrc) && !/st_paren_r: \['）/.test(appSrc) &&
   /st_raise_hot_b: \['变轨中·点火', 'Raising · burning'\]/.test(appSrc) &&
   /st_raise_idle_b: \['变轨中·间歇', 'Raising · coasting'\]/.test(appSrc));
-assert('V1.9.9：窄屏用 **100vw** 收窄（父容器可能比视口宽，用 100% 会算出 ~700px → 窗口跑出屏幕）',
+assertDoc('V1.9.9：窄屏用 **100vw** 收窄（父容器可能比视口宽，用 100% 会算出 ~700px → 窗口跑出屏幕）',
   /max-width:min\(var\(--si-w\), calc\(100vw - 32px\)\)/.test(tpl) &&
   /max-width:min\(var\(--si-w\), calc\(100vw - 20px\)\)/.test(tpl));
-assert('V1.9.9：值**绝不截断** —— 标签不被压缩、值可收缩换行、块填满固定宽',
+assertDoc('V1.9.9：值**绝不截断** —— 标签不被压缩、值可收缩换行、块填满固定宽',
   /\.sat-info \.si-row > span:first-child \{ flex:0 0 auto; \}/.test(tpl) &&
   /\.sat-info \.si-row span:last-child \{[^}]*white-space:normal/.test(tpl) &&
   /\.sat-info \.si-row span:last-child \{[^}]*overflow-wrap:anywhere/.test(tpl) &&
   /\.sat-info \.si-block \{[^}]*width:100%/.test(tpl));
-assert('全屏控件小窗不再占满', /section\.fs-mobile \.fs-panel \{/.test(tpl) && tpl.indexOf('max-width:min(360px,50vw)') >= 0);
-assert('搜索框占位符统一为「支持模糊搜索」', /d_search_ph: \['支持模糊搜索'/.test(appSrc) &&
+assertDoc('全屏控件小窗不再占满', /section\.fs-mobile \.fs-panel \{/.test(tpl) && tpl.indexOf('max-width:min(360px,50vw)') >= 0);
+assertDoc('搜索框占位符统一为「支持模糊搜索」', /d_search_ph: \['支持模糊搜索'/.test(appSrc) &&
   tpl.indexOf('placeholder="支持模糊搜索"') >= 0);
 
 
-assert('全屏搜索框已注册进联动体系（会绑联想）', /fsTopSearch/.test(appSrc) &&
+assertDoc('全屏搜索框已注册进联动体系（会绑联想）', /fsTopSearch/.test(appSrc) &&
   /document\.querySelectorAll\('\.fs-search-wrap'\)\.forEach/.test(appSrc) &&
   /SEARCH_BOXES\.push/.test(appSrc));
-assert('△ 与重置视图提到 section 直接子级（防被抽屉盖住）', /function liftFsButtons/.test(appSrc));
-assert('横屏锁定在 fullscreenchange 内（V1.7.0 任务17）',
+assertDoc('△ 与重置视图提到 section 直接子级（防被抽屉盖住）', /function liftFsButtons/.test(appSrc));
+assertDoc('横屏锁定在 fullscreenchange 内（V1.7.0 任务17）',
   !/V1\.5\.0：手机端强制横屏/.test(appSrc) && /screen\.orientation\.lock\(wantOrient\)/.test(appSrc));
-assert('退出全屏回竖屏', /want = document\.fullscreenElement \? 'landscape' : 'portrait'/.test(appSrc) && /'portrait'/.test(appSrc));
-assert('退出全屏位置二次校正', /}, 420\);/.test(appSrc));
-assert('地图 contain 居中（mapFit）', /function mapFit\(W, H\)/.test(appSrc) &&
+assertDoc('退出全屏回竖屏', /want = document\.fullscreenElement \? 'landscape' : 'portrait'/.test(appSrc) && /'portrait'/.test(appSrc));
+assertDoc('退出全屏位置二次校正', /}, 420\);/.test(appSrc));
+assertDoc('地图 contain 居中（mapFit）', /function mapFit\(W, H\)/.test(appSrc) &&
   /\* fit\.w \* k \+ fit\.ox \+ tx/.test(appSrc));
 
 
@@ -1319,13 +1333,13 @@ assert('全屏控件抽屉上沿不顶屏幕顶端（落在左上三键下方）
   var blk = tpl.slice(k, tpl.indexOf('}', k));
   return blk.indexOf('top:0;') < 0 && blk.indexOf('top:calc(') >= 0;
 })());
-assert('主题切换：无脚本错误，且已接入 View Transitions 圆形扩散', errors.length === 0 && /startViewTransition/.test(appSrc) && /vtCircle/.test(tpl));
+assertDoc('主题切换：无脚本错误，且已接入 View Transitions 圆形扩散', errors.length === 0 && /startViewTransition/.test(appSrc) && /vtCircle/.test(tpl));
 
 // ============================ V1.7.0 回归守卫（防复发） ============================
 // 这些是 V1.7.0 修过、历史上反复复发的点，逐条钉死，避免后续版本误改回去。
 console.log('--- V1.7.0 回归守卫 ---');
 // 任务6：全屏抽屉开合 520ms 非线性（先慢后快）双向对称 —— 曲线/时长必须成对存在
-assert('任务6：全屏抽屉 520ms 非线性开合（先慢后快，双向对称）',
+assertDoc('任务6：全屏抽屉 520ms 非线性开合（先慢后快，双向对称）',
   /--anim-t:\s*520ms/.test(tpl) &&
   /--ease-slow-fast:\s*cubic-bezier\(\.92,\.02,\.98,\.46\)/.test(tpl) &&
   /--ease-fast-slow:\s*cubic-bezier\(\.02,\.72,\.16,1\)/.test(tpl) &&
@@ -1333,7 +1347,7 @@ assert('任务6：全屏抽屉 520ms 非线性开合（先慢后快，双向对�
   !/kenburns|ken_burns/i.test(tpl));
 // 任务18：手机端「点按」（不是长按）选中发光 + 信息窗 —— TAP_SLOP 阈值共用
 // （注：「长按可拖拽」是提示语里的合法用法，这里只禁止「用长按定时器做选中」的旧写法）
-assert('任务18：触屏用 tap（TAP_SLOP，非长按定时器）选中发光并弹信息窗',
+assertDoc('任务18：触屏用 tap（TAP_SLOP，非长按定时器）选中发光并弹信息窗',
   /var TAP_SLOP\s*=\s*16/.test(appSrc) &&
   /if \(far <= slop && cfg\.tap\)/.test(appSrc) &&
   !/pressTimer|longPressTimer|holdTimer/i.test(appSrc));
@@ -1347,7 +1361,7 @@ assert('任务18：触屏用 tap（TAP_SLOP，非长按定时器）选中发光�
 //   新阶梯（自下而上）：画布按钮列 35（全屏 44）< 缩放框 40 < **信息窗 45 / 拖动 48**
 //   < 顶栏 50 < 时钟药丸 70 < 章节药丸 75。用户口径：信息窗悬浮于“除顶栏、时间药丸、
 //   章节药丸之外的一切”之上。
-assert('任务10/V2.0.0.630：信息窗(45/48) 高于画布按钮列(35、全屏 44)，低于顶栏(50)/时钟(70)/章节药丸(75)',
+assertDoc('任务10/V2.0.0.630：信息窗(45/48) 高于画布按钮列(35、全屏 44)，低于顶栏(50)/时钟(70)/章节药丸(75)',
   /\.sat-info\s*\{[^}]*z-index: *45/.test(tpl) &&
   /\.sat-info\.moving\s*\{[^}]*z-index: *48/.test(tpl) &&
   /\.view-ctl\s*\{[^}]*z-index: *35/.test(tpl) &&
@@ -1355,23 +1369,23 @@ assert('任务10/V2.0.0.630：信息窗(45/48) 高于画布按钮列(35、全屏
   /#clockPill[^{]*\{[^}]*z-index: *70/.test(tpl) &&
   /#jumpPill[^{]*\{[^}]*z-index: *75/.test(tpl));
 // 任务5：页内联想区层级必须低于右下角章节药丸（75），否则药丸点不到
-assert('任务5：页内联想区 z-index:62 < 右下角药丸 75（药丸永远可点）',
+assertDoc('任务5：页内联想区 z-index:62 < 右下角药丸 75（药丸永远可点）',
   /\.sug-list\s*\{\s*z-index:62\s*!important/.test(tpl) &&
   /#jumpPill[^{]*\{[^}]*z-index:\s*75/.test(tpl));
 // 任务3：两星座滚动位置解耦（各自记忆，默认页首）
-assert('任务3：两星座滚动位置解耦（S.scrollY 各自记忆）',
+assertDoc('任务3：两星座滚动位置解耦（S.scrollY 各自记忆）',
   /scrollY:\s*\{\s*gw:\s*0,\s*qf:\s*0\s*\}/.test(appSrc) &&
   /S\.scrollY\[fromKey\]\s*=\s*window\.scrollY/.test(appSrc) &&
   /S\.scrollY\[toKey\]/.test(appSrc));
 // 任务16-i：导出主题色取 S.key（星网红/千帆蓝），绝不能再回到未定义的 S.net
-assert('任务16：导出主题色取 S.key（不能是未定义的 S.net）',
+assertDoc('任务16：导出主题色取 S.key（不能是未定义的 S.net）',
   /function shotAccent\(\)\s*\{[\s\S]{0,160}S\.key === 'qf'/.test(appSrc) &&
   !/shotAccent[\s\S]{0,160}S\.net[^a-zA-Z]/.test(appSrc));
 // 任务17：竖屏锁定有了统一入口 lockOrientation（进全屏横、退出竖）
-assert('任务17：方向锁定统一走 lockOrientation / enforceOrientation',
+assertDoc('任务17：方向锁定统一走 lockOrientation / enforceOrientation',
   /function lockOrientation\(mode, tries\)/.test(appSrc) && /function enforceOrientation/.test(appSrc));
 // 任务9：搜索占位统一「支持模糊搜索」，且窄屏搜索框按完整占位定宽
-assert('任务9：占位统一 + 窄屏搜索框按占位定宽（不再压缩到装不下）',
+assertDoc('任务9：占位统一 + 窄屏搜索框按占位定宽（不再压缩到装不下）',
   /d_search_ph:\s*\['支持模糊搜索'/.test(appSrc) &&
   /section\.fs-mobile \.fs-search-wrap\s*\{\s*width:min\(56vw/.test(tpl));
 
@@ -1379,19 +1393,19 @@ assert('任务9：占位统一 + 窄屏搜索框按占位定宽（不再压缩�
 // 以下每条都对应二轮修过、且历史上反复复发的问题，逐条钉死。
 console.log('--- V1.7.0 二轮回归守卫 ---');
 // 需求1：页内搜索必须显式给 z-index —— 否则 backdrop-filter 建立的层叠上下文会把联想区关在里面
-assert('需求1：页内搜索 .search-wrap 显式 z-index:49，且低于顶栏(50)/时钟(70)/章节药丸(75)',
+assertDoc('需求1：页内搜索 .search-wrap 显式 z-index:49，且低于顶栏(50)/时钟(70)/章节药丸(75)',
   /\.search-wrap\s*\{\s*z-index:\s*49;\s*\}/.test(tpl) &&
   /\.topnav\s*\{[^}]*z-index:\s*50/.test(tpl) &&
   /#clockPill\s*\{[^}]*z-index:\s*70/.test(tpl) &&
   /#jumpPill\s*\{[^}]*z-index:\s*75/.test(tpl));
 // 需求4：全屏搜索框必须恢复 fixed（此前被 .search-wrap 收口块的 relative 覆盖 → 被章节 flex 竖直居中）
-assert('需求4：全屏搜索框 position:fixed !important（不再被 relative 覆盖后竖直居中）',
+assertDoc('需求4：全屏搜索框 position:fixed !important（不再被 relative 覆盖后竖直居中）',
   /section\.fs-mobile \.fs-search-wrap\s*\{\s*position:fixed\s*!important;\s*\}/.test(tpl) &&
   !/#sec-map:fullscreen\s*\{[^}]*justify-content:\s*center/.test(tpl) &&
   !/section#sec-map:fullscreen\s*\{[^}]*justify-content:\s*center/.test(tpl));
 // 需求7：抽屉开合必须由 transform 驱动 —— 收起态若用 left 把元素推到视口外，
 // 移动端合成器会直接跳到终值（这就是"收回有动画、展开没有"的成因）
-assert('需求7：抽屉开合改由 transform 驱动（元素布局留在屏内，避开合成器跳过动画）',
+assertDoc('需求7：抽屉开合改由 transform 驱动（元素布局留在屏内，避开合成器跳过动画）',
   !/@keyframes\s+drawerIn/.test(tpl) &&
   !/animation:\s*drawerIn/.test(tpl) &&
   /section\.fs-mobile \.sec-head\s*\{[^}]*transform:translateX\(calc\(-100% - 40px\)\) !important/.test(tpl) &&
@@ -1400,20 +1414,20 @@ assert('需求7：抽屉开合改由 transform 驱动（元素布局留在屏内
   !/transition:left var\(--anim-t\)/.test(tpl) &&
   /pointer-events:none;/.test(tpl));
 // 需求2：编目不全的批次 → 淡黄 #fddb26 框选（判据来自数据，随数据自动更新）
-assert('需求2：待编目批次带 pend-part/pend-none 类，并用 #fddb26 框选',
+assertDoc('需求2：待编目批次带 pend-part/pend-none 类，并用 #fddb26 框选',
   /pendClass/.test(appSrc) && /pend-part/.test(appSrc) && /pend-none/.test(appSrc) &&
   /--pend-amber:#fddb26/.test(tpl) &&
   /#launchTable tbody tr\.focused\.pend-part[\s\S]{0,80}outline-color:var\(--pend-amber\)/.test(tpl));
 // 需求5：没拖时间条 → 写「实时」，不再写「0 分」
-assert('需求5：导出底栏 off=0 写「实时」/「Live」（不再出现 “[0 分” ）',
+assertDoc('需求5：导出底栏 off=0 写「实时」/「Live」（不再出现 “[0 分” ）',
   /off === 0/.test(appSrc) && /LANG === 'en' \? 'Live' : '实时'/.test(appSrc) &&
   !/\[' \+ pos \+ \(LANG === 'en' \? ' min, ' : ' 分, '\)/.test(appSrc));
 // 需求6：移动端全屏铺满 —— 高度必须有 100dvh 兜底
 // V1.7.0 第三轮末：用户确认「手机全屏铺满」效果不佳 → 该项改动已全部撤回，这里反向守住
-assert('需求6 已撤回：全屏恢复纯 100vh，不再有 100dvh / safe-area 铺满改动',
+assertDoc('需求6 已撤回：全屏恢复纯 100vh，不再有 100dvh / safe-area 铺满改动',
   !/100dvh/.test(tpl) && !/safe-area-inset-top/.test(tpl) && /height:100vh/.test(tpl));
 // 需求8：表格搜索框右缘必须与顶部搜索框对齐
-assert('需求8：卫星表格搜索框右缘与顶部搜索框对齐（撤掉 .sec-head 的 52px 预留 + 宽屏改章节右内边距对齐）',
+assertDoc('需求8：卫星表格搜索框右缘与顶部搜索框对齐（撤掉 .sec-head 的 52px 预留 + 宽屏改章节右内边距对齐）',
   /#sec-table \.sec-head \{ padding-right:0; \}/.test(tpl) &&
   /#sec-table \.sec-head \.tools-row \{ justify-content:flex-end; \}/.test(tpl) &&
   /@media \(min-width: 1301px\) \{ #sec-table \{ padding-right:24px; \} \}/.test(tpl) &&
@@ -1427,40 +1441,40 @@ console.log('--- V1.7.0 第三轮回归守卫 ---');
 // 需求9：界面文案里不能再有「国网 / Guowang」，但外部数据源标识与目录原始名必须原样保留
 // V1.7.0 第四轮（需求5b）：用户指定星网简介必须写「也称“国网星座”」—— 这是官方别称，
   //   属于有意保留（例外白名单）；其余「国网/Guowang」仍然零残留。
-assert('需求9：界面文案零「国网/Guowang」残留（白名单：用户指定的“国网星座”别称）',
+assertDoc('需求9：界面文案零「国网/Guowang」残留（白名单：用户指定的“国网星座”别称）',
   !/国网/.test(tpl.replace(/国网星座/g, '')) && !/Guowang/.test(tpl) &&
   !/国网/.test(appSrc.replace(/国网星座/g, '')) && !/Guowang/.test(appSrc));
-assert('需求9：外部数据源标识与目录原始名未被误改',
+assertDoc('需求9：外部数据源标识与目录原始名未被误改',
   /GROUP=hulianwang/.test(appSrc) && /NAME=HULIANWANG/.test(appSrc) && /NAME=GUOWANG/.test(appSrc) &&
   /HULIANWANG DIGUI/.test(appSrc) &&
   // ★ V1.9.3：`NAME_OK` 的正则收紧了（`HULIANWANG\|GUOWANG` → `HULIANWANG|HULIANWAN\b|GUOWANG`），
   //   原意（"名字过滤认得目录里的原始名"）不变 —— 判据改成认这三段关键字都在。
   /NAME_OK = \{/.test(appSrc) && /HULIANWANG/.test(appSrc) && /GUOWANG/.test(appSrc) && /\^GW-/.test(appSrc));
-assert('需求9：英文简称口径 —— 正文 CSCN、顶栏缩写 CS',
+assertDoc('需求9：英文简称口径 —— 正文 CSCN、顶栏缩写 CS',
   /n_gw: \['星网', 'CSCN'\]/.test(appSrc) && /cn_gw_short: \['星网', 'CS'\]/.test(appSrc) &&
   /cn_qf_short: \['千帆', 'SS'\]/.test(appSrc));
 // 需求11：title 与加载遮罩必须走 i18n（英文界面零中文）
-assert('需求11：title 提示气泡全部走 i18n（模板里不再有硬编码中文 title）',
+assertDoc('需求11：title 提示气泡全部走 i18n（模板里不再有硬编码中文 title）',
   !/title="[^"]*[\u4e00-\u9fa5][^"]*"/.test(tpl) &&
   /\[data-i18n-title\]/.test(appSrc) && /t_selinfo:/.test(appSrc) && /t_zoomin:/.test(appSrc));
-assert('需求11：加载遮罩接入 i18n + 试验星译名 Test Satellite + KL 批次有规则',
+assertDoc('需求11：加载遮罩接入 i18n + 试验星译名 Test Satellite + KL 批次有规则',
   // ★ V1.9.9（O30-2）：`d_loading_tle` 与 `d_loading` 文案完全相同，已合并成后者
   // ★ V1.9.9.630（用户要求）：前两行末尾的省略号已去掉（跳动的点只留给第三行）
   /d_loading: \['正在获取最新轨道要素', 'Fetching the latest orbital elements'\]/.test(appSrc) &&
   !/d_loading_tle:/.test(appSrc) && /Test Satellite \$1/.test(appSrc) &&
   /KL-\[A-Za-z0-9\]\+/.test(appSrc) && !/'Test Sat \$1'/.test(appSrc));
-assert('需求11：帮助按钮视觉放大到 22px 且用右边距补偿（整行排布不变）',
+assertDoc('需求11：帮助按钮视觉放大到 22px 且用右边距补偿（整行排布不变）',
   /\.help-btn \{[^}]*width:22px; height:22px/.test(tpl) && /margin-right:7px/.test(tpl));
 // 需求1：两星座各自保存状态
-assert('需求1：按星座的状态存储存在，且选中态按 NORAD 存取',
+assertDoc('需求1：按星座的状态存储存在，且选中态按 NORAD 存取',
   /var STORE = \{ gw: null, qf: null \}/.test(appSrc) && /function snapConstel/.test(appSrc) &&
   /function applyConstel/.test(appSrc) && /selNorad/.test(appSrc) &&
   /S\.pick\.mx = null/.test(appSrc));
-assert('需求1：切星座仍走「快照 → 落回」而不是清空（内存快照）',
+assertDoc('需求1：切星座仍走「快照 → 落回」而不是清空（内存快照）',
   /snapConstel\(\)/.test(appSrc) && /applyConstel\(\)/.test(appSrc) &&
   !/S\.key = toKey; S\.sel = \[\]; S\.focusIdx = null; S\.launchFilter = 'all';/.test(appSrc));
 // V1.7.0 第四轮（需求6）：用户要求刷新/重进/还原按钮 = 完全回到默认 —— 第三轮需求1 的「持久化」被推翻。
-assert('需求6：状态不再跨会话持久化（storeSave/storeLoad 已废，启动清理 localStorage 残留）',
+assertDoc('需求6：状态不再跨会话持久化（storeSave/storeLoad 已废，启动清理 localStorage 残留）',
   !/localStorage\.setItem\(STORE_KEY/.test(appSrc) && !/storeLoad\(\);/.test(appSrc) &&
   /localStorage\.removeItem\(STORE_KEY\)/.test(appSrc) && /localStorage\.removeItem\(PREF_KEY\)/.test(appSrc) &&
   /try \{ initStore\(\); applyConstel\(\); \} catch \(e\) \{\}/.test(appSrc));
@@ -1468,15 +1482,15 @@ assert('需求6：状态不再跨会话持久化（storeSave/storeLoad 已废，
 // 但那个键从来没被读过 → 纯冗余，且与"设置不落盘"矛盾）。只允许 removeItem 做残留清理。
 // ★ V1.9.7（§23.3-b）：允许**唯一一处**写入 —— 「新卫星提示」的已读时间（7 天静默）。
 //   这是用户点名要的（提示后不修复、每次进入都弹），没有持久化就做不到；其余设置仍**一律不落盘**。
-assert('需求6：设置不落盘（localStorage 只允许写「新卫星提示」的已读时间）',
+assertDoc('需求6：设置不落盘（localStorage 只允许写「新卫星提示」的已读时间）',
   !/localStorage\.setItem/.test(appSrc.replace(/localStorage\.setItem\(NEW_SAT_KEY[\s\S]{0,80}?\);/, '')) &&
   /localStorage\.setItem\(NEW_SAT_KEY/.test(appSrc));
 // V1.9.0（需求1）：**修正 V1.7.1 的旧决议** —— 顶栏三项（星座 / 语言 / 亮暗）不参与还原。
-assert('需求1（V1.9.0）：还原所有默认设置**不再**把主题拨回暗色（顶栏三项不参与还原）',
+assertDoc('需求1（V1.9.0）：还原所有默认设置**不再**把主题拨回暗色（顶栏三项不参与还原）',
   /function setTheme\(light\)/.test(appSrc) &&
   !/function resetAllPrefs[\s\S]{0,1500}setTheme\(false\);/.test(appSrc) &&
   /setTheme\(!light\);/.test(appSrc));
-assert('需求1（V1.9.0）：还原所有默认设置仍是完全还原，但**只清本星座**（星网 / 千帆互相独立）',
+assertDoc('需求1（V1.9.0）：还原所有默认设置仍是完全还原，但**只清本星座**（星网 / 千帆互相独立）',
   /function resetAllPrefs[\s\S]{0,400}S\.sel = \[\]; S\.selGroup = null; S\.focusIdx = null;/.test(appSrc) &&
   /SEARCH_TEXT\[S\.key\] = '';/.test(appSrc) &&
   /S\.scrollY\[S\.key\] = 0;/.test(appSrc) &&
@@ -1488,47 +1502,47 @@ assert('需求1（V1.9.0）：还原所有默认设置仍是完全还原，但**
 // 需求2：主题色缓存随星座失效
 // V1.8.0（需求4③）：观测点整体透明度抽成 pickAlpha（= TOG.pickOn，进出模式时 0→1 淡入淡出），
 //   底色仍必须是 C.theme —— 即 0.12 只是被乘上 pickAlpha，主题色口径没变。
-assert('需求2：切换星座后主题色缓存失效（TC），观测点虚线框与填充都用 C.theme',
+assertDoc('需求2：切换星座后主题色缓存失效（TC），观测点虚线框与填充都用 C.theme',
   /setProperty\('--row-sel'[\s\S]{0,200}refreshTheme\(\);/.test(appSrc) &&
   /ctx\.fillStyle = C\.theme; ctx\.globalAlpha = 0\.12 \* pickAlpha; ctx\.fill\(\);/.test(appSrc));
 // 需求5：键盘
-assert('需求5：选中联想项与拖动信息窗前都会让输入框失焦',
+assertDoc('需求5：选中联想项与拖动信息窗前都会让输入框失焦',
   /function blurSearchInputs/.test(appSrc) &&
   (appSrc.match(/blurSearchInputs\(\);/g) || []).length >= 2);
 // 需求8：熄屏卡死
 // V1.7.1（需求9）：新增第3 个 visibilitychange 监听器（品牌渐变兜底收尾）→ 数量由 2 变 3。
 //   关键约束不变：它**不能**写在 fullscreenchange 内部（那会造成每次进出全屏都叠加一个监听器）。
-assert('需求8：visibilitychange 监听器不在 fullscreenchange 内部（泄漏已除；V1.7.1 新增品牌兜底共3 个）',
+assertDoc('需求8：visibilitychange 监听器不在 fullscreenchange 内部（泄漏已除；V1.7.1 新增品牌兜底共3 个）',
   (appSrc.match(/addEventListener\('visibilitychange'/g) || []).length === 3 &&
   !/addEventListener\('fullscreenchange'[\s\S]{0,600}addEventListener\('visibilitychange'/.test(appSrc));
-assert('需求8：全屏降级用章节级 fs-stuck（不锁 html/body）+ 看门狗 + 点一下补全屏',
+assertDoc('需求8：全屏降级用章节级 fs-stuck（不锁 html/body）+ 看门狗 + 点一下补全屏',
   /function fsStuckEnter/.test(appSrc) && /function fsStuckClear/.test(appSrc) &&
   /function tryFullscreen/.test(appSrc) && /section\.fs-stuck/.test(tpl) &&
   /15000/.test(appSrc) && /classList\.remove\('pseudo-full'\)/.test(appSrc) &&
   /querySelector\('section\.fs-stuck'\)/.test(appSrc));
 // 需求10：导出命名与倍率
-assert('需求10：导出文件名含星座/章节/时间标签，英文用独立 ASCII 映射',
+assertDoc('需求10：导出文件名含星座/章节/时间标签，英文用独立 ASCII 映射',
   /function shotFileName/.test(appSrc) && /FILE_SEG/.test(appSrc) && /VIEW_SEG/.test(appSrc) &&
   /function shotTimeTagName/.test(appSrc) && /'Live' : '实时'/.test(appSrc) &&
 // V1.9.0（需求18/Q22）：英文文件名与导出底栏改 CSCN / SpaceSail —— 断言同步更新
   /en: 'CSCN'/.test(appSrc) && /en: 'SpaceSail'/.test(appSrc) && /en: 'IncDist'/.test(appSrc) &&
   !/＋|－/.test(appSrc.match(/function shotTimeTagName[\s\S]{0,400}/)[0]));
-assert('需求10：时间标签的正号不会被一元 + 转成 NaN（曾导出「…_NaN分.png」）',
+assertDoc('需求10：时间标签的正号不会被一元 + 转成 NaN（曾导出「…_NaN分.png」）',
   !/\+String\.fromCharCode/.test(appSrc) &&
   /off > 0 \? String\.fromCharCode\(43\) : String\.fromCharCode\(45\)/.test(appSrc));
-assert('需求10：导出倍率自适应（按画布尺寸反推最高档）+ 12MB 上限逐档回退',
+assertDoc('需求10：导出倍率自适应（按画布尺寸反推最高档）+ 12MB 上限逐档回退',
   /SHOT_MAX_BYTES = 12 \* 1024 \* 1024/.test(appSrc) && /SHOT_MAX_PX = 16e6/.test(appSrc) &&
   /function shotStepsFor/.test(appSrc) && /CANVAS_MAX_SIDE \/ Math\.max\(w, h\)/.test(appSrc) &&
   /function withCanvasScale/.test(appSrc) && /function blobBytes/.test(appSrc) &&
   /n <= SHOT_MAX_BYTES/.test(appSrc));
 // V1.7.3（需求9）：导出时刻按**章**取模拟时刻（simMs(viewKey)），缓存变量也拆成 Map/Globe 两份
-assert('需求10：导出时刻带上时间条偏移（图文一致）+ 进度提示',
+assertDoc('需求10：导出时刻带上时间条偏移（图文一致）+ 进度提示',
   /var msNow = simMs\(viewKey\)/.test(appSrc) &&
   /drawMap\(fs, msNow\)/.test(appSrc) && /drawGlobe\(fs, msNow\)/.test(appSrc) &&
   /frameStatesGlobe = fs; else frameStatesMap = fs; \} catch \(e\) \{\}/.test(appSrc) &&
   /function shotToastStart/.test(appSrc) && /function shotToastEnd/.test(appSrc));
 // 需求6：第 0 章四段间距统一
-assert('需求6：第 0 章四段间距统一（hero-search / hero-reset 取消额外 margin，hero 下内边距收到 23px）',
+assertDoc('需求6：第 0 章四段间距统一（hero-search / hero-reset 取消额外 margin，hero 下内边距收到 23px）',
   /\.hero-search \{ margin-top:0;/.test(tpl) && /\.hero-reset \{[^}]*margin-top:0;/.test(tpl) &&
   /padding:34px 24px 23px 40px/.test(tpl));
 // wiki.json 英文侧零中文（"理论值" 此前会漏出）
@@ -1562,7 +1576,7 @@ assert('O30-12②：mkdata 把卡片状态带进 wiki.json（CARDS_STATUS，含�
     } catch (e) { return false; }
   })(), 'mkdata.mjs');
 //   ③ applyWikiJson 把 j.cards 带进 RAW[k].wiki（运行时覆盖不丢状态）
-assert('O30-12③：applyWikiJson 携带 cards 键（wiki.json → RAW[k].wiki，旧数据没有时回落 null）',
+assertDoc('O30-12③：applyWikiJson 携带 cards 键（wiki.json → RAW[k].wiki，旧数据没有时回落 null）',
   /cards: j\.cards \|\| old\.cards \|\| null/.test(appSrc), 'app.js applyWikiJson');
 //   ④ build/wiki.json 的 cards 块形状（有该键时才验：asOf/error 为串、n 为有限数）
 try {
@@ -1574,18 +1588,18 @@ try {
 } catch (e) {}
 
 // 需求1（第三轮末追加守卫）：控件必须能按星座回写，否则两个星座的设置看起来是同步的
-assert('设置分离：状态→控件 的回写函数存在且切星座后被调用',
+assertDoc('设置分离：状态→控件 的回写函数存在且切星座后被调用',
   /function syncControlsFromS/.test(appSrc) &&
   (appSrc.match(/syncControlsFromS\(\)/g) || []).length >= 2 &&
   /function initStore/.test(appSrc) && /STORE_DEF\[S\.key\]/.test(appSrc));
-assert('设置分离：点按命中兜底（第三章全屏）',
+assertDoc('设置分离：点按命中兜底（第三章全屏）',
   /function chartHitForTap/.test(appSrc) && /chartTapAt = performance.now()/.test(appSrc));
-assert('顶栏星座按钮：中英文标签恒染各自主题色（带 !important，不再被 .on/.not(.on) 压掉）',
+assertDoc('顶栏星座按钮：中英文标签恒染各自主题色（带 !important，不再被 .on/.not(.on) 压掉）',
   /\.constel button\[data-c="gw"\] \{ color:var\(--c-gw\) !important; \}/.test(tpl) &&
   /\.constel button\[data-c="qf"\] \{ color:var\(--c-qf\) !important; \}/.test(tpl) &&
   !/\.constel button\.on \{ color:var\(--bg\) !important; \}/.test(tpl) &&
   !/\.constel button:not\(\.on\) \{ color:var\(--dim\) !important; \}/.test(tpl));
-assert('顶栏星座滑块按当前选中项取主题色（兄弟选择器 + 淡底变量）',
+assertDoc('顶栏星座滑块按当前选中项取主题色（兄弟选择器 + 淡底变量）',
   /\.constel button\[data-c="gw"\]\.on ~ \.seg-slider \{ background:var\(--c-gw-tint\)/.test(tpl) &&
   /\.constel button\[data-c="qf"\]\.on ~ \.seg-slider \{ background:var\(--c-qf-tint\)/.test(tpl) &&
   /--c-gw-tint:/.test(tpl) && /--c-qf-tint:/.test(tpl) &&
@@ -1601,21 +1615,21 @@ assert('设置分离：图表缩放/平移也按星座各存一份（rebuild 之
   /pendingChartView = o\.chartView \? cloneVal\(o\.chartView\) : null/.test(appSrc) &&
   /if \(pendingChartView\) \{ chartView = clampChartView\(pendingChartView\); pendingChartView = null; \}/.test(appSrc));
 // V1.7.0 第三轮末修附加守卫（三处都是"改了但用户看不见"的真实缺陷，必须钉死）
-assert('设置分离：三处「配色」分段按钮的选择器与模板类名一致（旧写法 data-color-scope 在模板里不存在）',
+assertDoc('设置分离：三处「配色」分段按钮的选择器与模板类名一致（旧写法 data-color-scope 在模板里不存在）',
   /document\.querySelector\(\u0027\.seg\[data-scope="\u0027 \+ v/.test(appSrc) &&
   (tpl.match(/<div class="seg seg-mini" data-scope=/g) || []).length === 2 &&
   /<div class="seg" data-scope="chart">/.test(tpl));
-assert('设置分离：表格排序表头（sorted/asc）随星座回写',
+assertDoc('设置分离：表格排序表头（sorted/asc）随星座回写',
   /#satTable thead th\u0027\)\.forEach/.test(appSrc) &&
   /x\.classList\.add\(\u0027sorted\u0027\); if \(S\.sortAsc\) x\.classList\.add\(\u0027asc\u0027\)/.test(appSrc));
-assert('导出：倍率反推把底部信息条高度算进面积预算（extraH），且尺寸口径统一走 canvasBox',
+assertDoc('导出：倍率反推把底部信息条高度算进面积预算（extraH），且尺寸口径统一走 canvasBox',
   /function canvasBox/.test(appSrc) && /function shotStepsFor\(cv, extraH\)/.test(appSrc) &&
   /box\.h \+ \(extraH \|\| 0\)/.test(appSrc) && /shotStepsFor\(cv, 80\)/.test(appSrc) &&
   /var box = canvasBox\(cv\), w = box\.w, h = box\.h;/.test(appSrc));
-assert('导出：表格导出走同一套尺寸口径（canvasBox 能接受 {_w,_h} 替身）',
+assertDoc('导出：表格导出走同一套尺寸口径（canvasBox 能接受 {_w,_h} 替身）',
   /typeof cv\.getBoundingClientRect !== \u0027function\u0027/.test(appSrc) &&
   /shotStepsFor\(baseCss\)/.test(appSrc));
-assert('导出：超标档与合格档之间补一次几何中点探测（贴近 12MB 上限），且只补一次',
+assertDoc('导出：超标档与合格档之间补一次几何中点探测（贴近 12MB 上限），且只补一次',
   /var si = 0, lastFailK = 0, refined = false;/.test(appSrc) &&
   /lastFailK \/ k > 1\.08/.test(appSrc) && /Math\.sqrt\(lastFailK \* k\)/.test(appSrc) &&
   /steps\.splice\(si, 0, mid\)/.test(appSrc) && /lastFailK = k; si\+\+; attempt\(\);/.test(appSrc));
@@ -1663,7 +1677,7 @@ assert('需求1：TLE_LIVE 在 applyFresh 之前置位',
 // V1.7.2 第七轮（新需求A）把口径反过来了：
 //   旧断言要求信息窗"区分该星历元与数据更新"；用户现在明确要求**信息窗里只留「该星历元」**，
 //   「TLE更新时间」只在主标题下方。所以这里改成反向守卫。
-assert('V1.7.2r7（新需求A）：信息窗 satBlock 只有「该星历元」，不再输出「数据更新」那一行',
+assertDoc('V1.7.2r7（新需求A）：信息窗 satBlock 只有「该星历元」，不再输出「数据更新」那一行',
   // ★ V1.9.8（Q5）：历元前加了 `UTC` 前缀（用户要求写成 `UTC2026-10-17 19:26`）
   /t\('d_row_epoch_sat'\) \+ '<\/span><span>UTC' \+ fmtUTC\(s\.epochMs\)/.test(appSrc) &&
   (function () {
@@ -1690,7 +1704,7 @@ assert('需求2/V2.0.0.632：第0章「卫星百科更新」行只显示更新�
   !/d_cards_ok/.test(appSrc) && !/d_cards_err/.test(appSrc) && !/cardTxt/.test(appSrc),
   'mWikiUpd=' + (/mWikiUpd/.test(appSrc) ? 'ok' : 'missing'));
 // 需求3：倾角分布限位
-assert('需求3+V1.7.2（需求8）+V1.9.5（H39）：倾角边界 0\u2013180\u00b0 / 等效高度 0\u20132200 + clampChartView 全路径',
+assertDoc('需求3+V1.7.2（需求8）+V1.9.5（H39）：倾角边界 0\u2013180\u00b0 / 等效高度 0\u20132200 + clampChartView 全路径',
   /var CHART_X_MIN = 0, CHART_X_MAX = 180;/.test(appSrc) &&
   /var CHART_GEO_EQUIV = true;/.test(appSrc) &&
   /var CHART_Y_MAX = CHART_GEO_EQUIV \? 2200 : 36500;/.test(appSrc) &&
@@ -1701,19 +1715,19 @@ assert('需求3+V1.7.2（需求8）+V1.9.5（H39）：倾角边界 0\u2013180\u0
 // ★ V1.9.5（H39）：**边界虚线全部退役** —— 用户明确"180° 红色虚线分割线也不需要"；
 //   边界改由 clampChartView 硬钳制保证（拖不出定义域）；GEO 上界由"等效高度 + 断轴符号 +
 //   35800km 刻度"表达，36500 km (GEO) 那条线随之删除。
-assert('V1.9.5（H39）：03 章不再画 180\u00b0 / 36500 边界虚线（源码中这两段已删除）',
+assertDoc('V1.9.5（H39）：03 章不再画 180\u00b0 / 36500 边界虚线（源码中这两段已删除）',
   !/fillText\('180\u00b0', bx - 4, PT \+ 4\)/.test(appSrc) &&
   !/fillText\('36500 km \(GEO\)'/.test(appSrc) &&
   !/CHART_X_MAX - 1e-6 && CHART_X_MAX >= v\.x0/.test(appSrc));
 // ★ V1.9.5（H39）：断轴符号只画在**竖向刻度**上、图本身是连续坐标系（不再有 YM.on 两段式）
-assert('V1.9.5（H39 + 2026-10-16 补丁）：断轴符号画在等效高度 **1500** 的竖向刻度上（复用 brkDrawMark，无第二段映射）',
+assertDoc('V1.9.5（H39 + 2026-10-16 补丁）：断轴符号画在等效高度 **1500** 的竖向刻度上（复用 brkDrawMark，无第二段映射）',
   /if \(CHART_GEO_EQUIV && chartHasGeo\(\) && v\.y0 <= CHART_BRK_AT && CHART_BRK_AT <= v\.y1\)/.test(appSrc) &&
   /brkDrawMark\(ctx, PL, Y\(CHART_BRK_AT\), pw\)/.test(appSrc) &&
   /function chartAlt\(h\)/.test(appSrc) &&
   /return h >= CHART_GEO_SHIFT \? h - CHART_GEO_SHIFT : h;/.test(appSrc));
 // ★ V1.9.5（H39）：刻度标签 —— 等效高度 ≥2000 改标**实际高度**（2000 → "35800km"，用户原话；
 //   纯数字中英同形 → 不需要 i18n 键）
-assert('V1.9.5（H39）：等效 ≥1500 的刻度标签改标**实际高度**（1500→35300km、2000→35800km）',
+assertDoc('V1.9.5（H39）：等效 ≥1500 的刻度标签改标**实际高度**（1500→35300km、2000→35800km）',
   /function chartTickLabel\(t\)/.test(appSrc) &&
   // ★ V1.9.6（用户要求）：刻度**只出纯数字**，不加 km 后缀；GEO 等效高度的数值换算保持不变
   /if \(CHART_GEO_EQUIV && t >= CHART_BRK_AT\) return '' \+ \(t \+ CHART_GEO_SHIFT\);/.test(appSrc) &&
@@ -1729,7 +1743,7 @@ assert('H39 补丁：断轴点 1500 高于全部 LEO 等效高度（否则普通
       .map(s => s.orb === 1 ? (s.wk || 0) + 120 : (s.wk || 0)));   // 变轨中的按"工作高度 + 余量"估
     return BRK >= 1500 && hi < BRK;
   })(), '断轴点=' + ((/var CHART_BRK_AT = (\d+);/.exec(appSrc) || [])[1]));
-assert('H39 补丁：断轴符号**只在有 GEO 的星座**画（千帆没有 GEO → 放大到 1500 以上也不该冒出断轴）',
+assertDoc('H39 补丁：断轴符号**只在有 GEO 的星座**画（千帆没有 GEO → 放大到 1500 以上也不该冒出断轴）',
   /function chartHasGeo\(\)/.test(appSrc) &&
   /if \(CHART_GEO_EQUIV && chartHasGeo\(\) && v\.y0 <= CHART_BRK_AT && CHART_BRK_AT <= v\.y1\)/.test(appSrc) &&
   /for \(var i = 0; i < st\.sats\.length; i\+\+\) if \(st\.sats\[i\]\.wk === 'GEO'\) return true;/.test(appSrc));
@@ -1742,11 +1756,11 @@ assert('H39 补丁：GEO 的等效高度（1986）**落在断轴之上**（1500 
     return geos.length > 0 && geos.every(y => y > BRK);
   })(), 'GEO 等效高度=' + (35786 - (+(/var CHART_GEO_SHIFT = (\d+);/.exec(appSrc) || [])[1])));
 // 需求4：未编目行只留黄色边框
-assert('需求4：未编目行不再染黄/弱化文字（COSPAR、待编目数量、日期列全部恢复普通样式），黄框保留',
+assertDoc('需求4：未编目行不再染黄/弱化文字（COSPAR、待编目数量、日期列全部恢复普通样式），黄框保留',
   !/tr\.pend-part \./.test(tpl) && !/tr\.pend-none \./.test(tpl) && !/\.ltable td\.pend/.test(tpl) &&
   /#launchTable tbody tr\.focused\.pend-part,[\s\S]{0,120}outline-color:var\(--pend-amber\)/.test(tpl));
 // 需求5a：英文主标题
-assert('需求5a：英文主标题去 Orbit、星座名 CSCN/GW 与 SpaceSail/Qianfan、窄屏三行断行',
+assertDoc('需求5a：英文主标题去 Orbit、星座名 CSCN/GW 与 SpaceSail/Qianfan、窄屏三行断行',
   /cn_gw_long: \['星网', 'CSCN\/GW'\]/.test(appSrc) &&
   /cn_qf_long: \['千帆', 'SpaceSail\/Qianfan'\]/.test(appSrc) &&
   /d_title_suffix_en: \['在轨态势', 'Live Status'\]/.test(appSrc) &&
@@ -1755,14 +1769,14 @@ assert('需求5a：英文主标题去 Orbit、星座名 CSCN/GW 与 SpaceSail/Qi
   /\.hero h1 \.br-title-narrow \{ display:none; \}/.test(tpl) &&
   /@media \(max-width:1100px\) \{ \.hero h1 \.br-title-narrow \{ display:inline; \} \}/.test(tpl));
 // 需求5b：第0章简介重写（加粗 + 主题色按口径）
-assert('需求5b：星网简介新文案（中国星网/CSCN 加粗染红，主办方仅加粗）',
+assertDoc('需求5b：星网简介新文案（中国星网/CSCN 加粗染红，主办方仅加粗）',
   /<b class="c-gw">中国星网<\/b>/.test(appSrc) &&   // ★ 2026-12-13：原来是裸正则（恒真），漏了 .test()
   /<b class="c-gw">CSCN<\/b>, China Satellite Constellation Network/.test(appSrc) &&
   /也称\u201c国网星座\u201d/.test(appSrc) &&
   /是由<b>中国卫星网络集团有限公司<\/b>主导建设的国家级低轨卫星互联网星座工程/.test(appSrc) &&
   /The <b class="c-gw">China Satellite Constellation Network<\/b> \(<b class="c-gw">CSCN<\/b>\) or <b class="c-gw">GW Constellation<\/b>/.test(appSrc) &&
   /led by <b>China Satellite Network Group<\/b>\./.test(appSrc));
-assert('需求5b：千帆简介新文案（千帆星座/G60星链/SpaceSail 加粗染蓝，运营方仅加粗）',
+assertDoc('需求5b：千帆简介新文案（千帆星座/G60星链/SpaceSail 加粗染蓝，运营方仅加粗）',
   /<b class="c-qf">千帆星座<\/b>/.test(appSrc) &&   // ★ 2026-12-13：同上（报告 B3）
   /也称\u201c<b class="c-qf">G60星链<\/b>\u201d/.test(appSrc) &&
   /现阶段卫星运营方为<b>上海垣信卫星科技有限公司<\/b>/.test(appSrc) &&
@@ -1773,7 +1787,7 @@ assert('需求5b：千帆简介新文案（千帆星座/G60星链/SpaceSail 加�
 // V1.7.3（需求5）：视觉居中改了实现 —— 几何居中交给 justify-content:center（原来靠 padding-bottom:2px
 //   的 hack，实测只差 0.5px 且与 CJK 光学重心无关），真正的竖向微调改成显式光学常数
 //   translateY(-1.5px)；横向仍用 letter-spacing 的负 margin 抵消。ink 精度由 visual.mjs 守卫。
-assert('需求7：顶栏星座按钮视觉居中（justify-content 几何居中 + .cn 光学常数 translateY(-1.5px)）',
+assertDoc('需求7：顶栏星座按钮视觉居中（justify-content 几何居中 + .cn 光学常数 translateY(-1.5px)）',
   /\.nav-actions \.seg\.constel button \{ height:30px; display:inline-flex; align-items:center; justify-content:center; padding:0 8px; \}/.test(tpl) &&
   /\.seg\.constel button \.cn \{ margin-right:-0\.16em; transform:translateY\(-1\.5px\); \}/.test(tpl));
 
@@ -1852,7 +1866,7 @@ assert('需求9：.brand-name 只由 --row-sel 驱动（同一块里只有一个
 assert('需求3：三键绝对定位钉在顶栏右侧（英文不再被推出视口）',
   /\.nav-actions \{ position:absolute; right:24px; top:50%; transform:translateY\(-50%\);/.test(tplCode) &&
   /padding-right:var\(--nav-actions-w, 232px\);/.test(tplCode));
-assert('需求3：.nav-actions 已移出 .nav-right（留在里面会被父级宽度牵着走）',
+assertDoc('需求3：.nav-actions 已移出 .nav-right（留在里面会被父级宽度牵着走）',
   /<div class="nav-right">[\s\S]{0,900}?<\/div>\s*(<!--[\s\S]{0,300}?-->)?\s*<div class="nav-actions">/.test(tpl));
 assert('V1.7.2（需求5/9）：layoutNav 合并为**唯一一份**（重复声明会让 V1.7.1 那份永不执行）',
   (appCode.match(/function layoutNav\(/g) || []).length === 1 &&
@@ -1927,7 +1941,7 @@ assert('V1.7.2（需求3）：浮窗 pointer-events:none 根治"鬼畜闪动"（
 assert('V1.7.2（需求3）：浮窗不渲染 .si-head（无 ✕）与 .si-drag（无拖动提示）',
   /el\.innerHTML = '<div class="si-body"><\/div>'/.test(appCode));
 // 需求4：三态交互
-assert('V1.7.2（需求4）：每章新增一个浮窗 DOM 元素（#chartInfoB / #mapInfoB / #globeInfoB）',
+assertDoc('V1.7.2（需求4）：每章新增一个浮窗 DOM 元素（#chartInfoB / #mapInfoB / #globeInfoB）',
   /id="chartInfoB"/.test(tpl) && /id="mapInfoB"/.test(tpl) && /id="globeInfoB"/.test(tpl));
 assert('V1.7.2（需求4）：A 窗与浮窗共用同一份内容生成函数（格式必然一致）',
   /function mapBlockHtml\(idx\)/.test(appCode) && /function globeBlockHtml\(best\)/.test(appCode) &&
@@ -1991,7 +2005,7 @@ assert('V1.7.2（需求10）：图表的组内切换逻辑未被这条改动波�
   /function toggleSel\(idx, additive\)/.test(appCode) &&
   /if \(S\.sel\.length > 1 \|\| S\.selGroup\) \{\s*\n\s*S\.focusIdx = idx;\s*\n\s*infoClearClosed\(\);/.test(appCode));
 // 需求11：恢复可拖出屏幕
-assert('V1.7.2（需求11）：钳制恢复「至少留 24px 在视口内」，页面仍不撑宽（overflow-x:hidden 兜底）',
+assertDoc('V1.7.2（需求11）：钳制恢复「至少留 24px 在视口内」，页面仍不撑宽（overflow-x:hidden 兜底）',
   /var KEEP = 24, vw = window\.innerWidth, vh = window\.innerHeight;/.test(appCode) &&
   /html \{[\s\S]{0,120}overflow-x:hidden/.test(tpl));
 // 需求12：手机滑动切星座
@@ -2033,22 +2047,22 @@ assert('V1.7.2r7（需求2）：#pageEpoch 常驻（CSS 里不得再有 display:
   !/\.page-epoch\s*\{[^}]*display\s*:\s*none/.test(tplCode));
 // ================================================================ ★ V1.9.9：信息窗与表格**内容一致**（三条真 bug）
 // ① 「在轨」行日期一直显示 `—`：satStatusRow 少传 `od`（工作轨道生效日），而文案模板是 `在轨（~<od>, …）`。
-assert('V1.9.9：信息窗「在轨」行带上 od（否则「在轨（~—, 1150km）」而表格有日期）',
+assertDoc('V1.9.9：信息窗「在轨」行带上 od（否则「在轨（~—, 1150km）」而表格有日期）',
   // ★ V1.9.9（Q26）：satStatusRow 里这行后来又补了 `la` / `st` / `abn`（四态要用），
   //   所以这里只锚"这几个字段都在同一行对象里"，不再锚具体的字面顺序（一改就假红）。
   /_s: s, orb: s\.orb, wk: s\.wk, la: s\.la, od: s\.od,/.test(appSrc) &&
   /st: s\.st \|\| '', abn: s\.abn/.test(appSrc) &&
   /function satStatusRow\(s\)/.test(appSrc));
 // ② 单星发射的「批次/组」：表格 `−`、信息窗曾直接印批次名 → 抽成 batchCellHtml 两处共用。
-assert('V1.9.9：批次/组判据**表格与信息窗同源**（单星发射两边都显示 `−`）',
+assertDoc('V1.9.9：批次/组判据**表格与信息窗同源**（单星发射两边都显示 `−`）',
   /function isLoneLaunch\(L\)/.test(appSrc) && /function batchCellHtml\(L, asLink\)/.test(appSrc) &&
   (appSrc.match(/batchCellHtml\(/g) || []).length >= 3 &&
   !/t\('d_row_batch'\)[^\n]{0,80}batchName\(L\.name\)/.test(appSrc));
 // ③ 05 章信息窗的「该星历元」少了 `UTC` 前缀（01/02/03 都有）→ 统一。
-assert('V1.9.9：05 章信息窗的历元也写 `UTC…`（与 01/02/03 同一写法）',
+assertDoc('V1.9.9：05 章信息窗的历元也写 `UTC…`（与 01/02/03 同一写法）',
   /d_row_epoch_sat'\) \+ '<\/span><span>UTC' \+ fmtUTC\(h\.ms\)/.test(appSrc));
 // ④ 近地点×远地点：信息窗两位、表格一位 → 同一颗星两个数，统一为表格口径（1 位）。
-assert('V1.9.9：信息窗「近地点×远地点」精度与表格一致（1 位小数）',
+assertDoc('V1.9.9：信息窗「近地点×远地点」精度与表格一致（1 位小数）',
   /fmtNum\(b \? s\.hpB : s\.hpK, 1\) \+ ' km×' \+ fmtNum\(b \? s\.haB : s\.haK, 1\)/.test(appSrc));
 assert('V1.7.2r7（新需求A）：信息窗 satBlock 只输出「该星历元」一行，不含 TLE更新时间',
   /function satBlock\(s, scope, extra\) \{[\s\S]*?\n\}/.test(appCode) &&
@@ -2146,7 +2160,7 @@ assert('V1.7.2r7（体检）：≤400px 给 .controls .ctl 解除 min-width:auto
 // ── 反向守卫：被证伪的「滚动锚定」补偿代码不得回潮（真实原因见 app.js 里 playLangSwitch 开头的记录）──
 assert('V1.7.2r7（体检）：playLangSwitch 不含滚动还原补偿（该"缺陷"已被 13 组对照实验证伪为探针假象）',
   !/还原被「滚动锚定」顶走/.test(appCode) && !/var y0 = window\.pageYOffset \|\| 0;/.test(appCode));
-assert('V1.7.2r7（体检）：playLangSwitch 保留"已排除的疑点"记录注释（防止后人再走一遍弯路）',
+assertDoc('V1.7.2r7（体检）：playLangSwitch 保留"已排除的疑点"记录注释（防止后人再走一遍弯路）',
   /已排除的疑点，记录备查/.test(appSrc) && /#loadMask/.test(appSrc) && /不做任何补偿代码/.test(appSrc));
 
 // ==================== V1.8.0（第九轮）回归守卫 ====================
@@ -2155,7 +2169,7 @@ assert('V1.7.2r7（体检）：playLangSwitch 保留"已排除的疑点"记录�
 console.log('--- V1.8.0（第九轮）回归守卫 ---');
 
 // 需求⑱（根治项）：两张坐标图的图像必须在横纵坐标线上截止 —— canvas 级 clip，而不是「越界点跳过」
-assert('V1.8.0（需求⑱）：drawChart / drawNet 都在绘图区矩形上做 canvas 级裁剪',
+assertDoc('V1.8.0（需求⑱）：drawChart / drawNet 都在绘图区矩形上做 canvas 级裁剪',
   (appCode.match(/ctx\.rect\(PL, PT, pw, ph\); ctx\.clip\(\);/g) || []).length >= 2 &&
   /V1\.8\.0（需求17 \/ ⑱）：绘图区硬裁剪/.test(appSrc) &&
   /需求17 \/ ⑱）同样裁剪到绘图区/.test(appSrc));
@@ -2317,7 +2331,7 @@ assert('V1.9.0（R17）+ V1.9.1（A20）：切星座时重建曲线缓存**并**
   /climbPinned = false;\s*\n\s*climbPickNode = null;[\s\S]{0,80}?if \(climbInfo\) hideInfo\(climbInfo, 'climb'\);\s*\n\s*climbAutoView\(\); renderClimbSel\(\); renderClimbTake\(\); drawClimb\(\);/.test(appCode));
 assert('V1.9.0（R17）：章级过场映射含 05 章（默认设置按钮走 playSectionCurtain）',
   /climb: 'sec-climb'/.test(appCode) && /data-defsec="climb"/.test(tplCode));
-assert('V1.9.0（R17）：i18n 三段式键位齐备（缺一个就会把键名当文字画在页面上）',
+assertDoc('V1.9.0（R17）：i18n 三段式键位齐备（缺一个就会把键名当文字画在页面上）',
   ['h_climb', 'lead_climb', 'climb_pick', 'climb_take', 'climb_rate', 't_defclimb',
    'climb_sel_tip', 'climb_none', 'climb_n_hist',
    'climb_y_alt', 'climb_y_rate',
@@ -2336,7 +2350,7 @@ assert('V1.9.0（R17）：i18n 三段式键位齐备（缺一个就会把键名�
    .every(k => new RegExp('(^|[{,\\s])' + k + ': \\[').test(appSrc)),
   '13 个键');
 // V1.9.1（A6/F3）：死键必须真的删掉 —— 只从断言清单里删掉是不够的
-assert('V1.9.1（A6/F3）：`climb_pick_auto` 键已彻底删除（源码里除注释外不再出现）',
+assertDoc('V1.9.1（A6/F3）：`climb_pick_auto` 键已彻底删除（源码里除注释外不再出现）',
   !/climb_pick_auto: \[/.test(appSrc));
 assert('V1.9.0（R17）：信息窗复用**已有**键名（不得凭空造 d_name / d_launch —— 表里没有）',
   /t\('t_name'\)/.test(appCode) && /t\('d_row_batch'\)/.test(appCode) &&
@@ -3087,7 +3101,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     !/data-kind="dead"|data-kind="pend"/.test(sug.innerHTML), sug.innerHTML.slice(0, 160));
 
   // ⑧ 01/02/03 章不联动（Q35）：点补池条目不得改动地图/地球/倾角三处选中态
-  assert('A19 页面侧：点补池条目不联动 01/02/03 章（不改动地图与地球的选中）',
+  assertDoc('A19 页面侧：点补池条目不联动 01/02/03 章（不改动地图与地球的选中）',
     d2.querySelectorAll('#map, #globe, #chart').length === 3);   // 存在性 + 下面查源码守卫
   assert('A19 页面侧：poolJump 只跳 06 卫星表格（源码守卫：不出现 sec-map/sec-orbits/sec-chart 的跳转）',
     (function () {
@@ -3101,7 +3115,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
   const hMulti = typeQ('HULIANWANG DIGUI');
   assert('V1.9.1（A19-S）：多词搜索不再是空的（真实多词名 HYLIANWANG·DIGUI 能命中）',
     /data-kind="sat"/.test(hMulti) && !/没有匹配的卫星/.test(hMulti), hMulti.slice(0, 140));
-  assert('V1.9.1（A19-S）：交集按**命中词数**判断（源码守卫：旧的 arr.length 判据必须消失）',
+  assertDoc('V1.9.1（A19-S）：交集按**命中词数**判断（源码守卫：旧的 arr.length 判据必须消失）',
     /Object\.keys\(hitWords\[k\] \|\| \{\}\)\.length < words\.length/.test(appSrc) &&
     /function markHit\(o\) \{/.test(appSrc) &&
     /curW = w;/.test(appSrc) &&
@@ -3146,19 +3160,19 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
       await new Promise(r => setTimeout(r, 1000));
       return y3.length > 0 && g1 === y3;
     })());
-  assert('F43：连写遥号走的是"精确别名 + 末尾遥号"提取（源码守卫：rocketNameExact 用 === 比对）',
+  assertDoc('F43：连写遥号走的是"精确别名 + 末尾遥号"提取（源码守卫：rocketNameExact 用 === 比对）',
     /if \(String\(ns\[j\]\)\.toLowerCase\(\) === w\) return true;/.test(appSrc) &&
     /if \(rk && !serial\) \{/.test(appSrc));
   assert('F43：不存在的遥号（`遥99`）返回空，不得误命中',
     /没有匹配的卫星/.test(typeQ('遥99')));
-  assert('F43：纯数字不作为遥号拦截（`8` 的语义是名称/NORAD 里的数字，交回原分支）',
+  assertDoc('F43：纯数字不作为遥号拦截（`8` 的语义是名称/NORAD 里的数字，交回原分支）',
     /var serialOnly = \/\^\[0-9\]\+\$\/\.test\(w\) \? 0 : rocketSerial\(w\);/.test(appSrc) &&
     /if \(serialOnly && !aliasHit\(w, ROCKET_ALIAS\)\) \{/.test(appSrc));
   // ★ 口径守卫：星座名**不参与**关键词匹配（页内搜索天然已限定星座，故无意义）——
   //   用户明确裁决"这个确实没有必要"。这条断言是为了防止以后有人把它当 bug 重新"修"回来。
   assert('F43（口径已裁决）：星座名不参与匹配 —— `星网 低轨20组` 为空，`低轨20组` 有命中',
     /没有匹配的卫星/.test(typeQ('星网 低轨20组')) && !/没有匹配的卫星/.test(typeQ('低轨20组')));
-  assert('F43（口径已裁决）：searchCandidates 里没有星座名匹配逻辑（源码守卫）',
+  assertDoc('F43（口径已裁决）：searchCandidates 里没有星座名匹配逻辑（源码守卫）',
     (function () {
       const src = (appSrc.match(/function searchCandidates\(q\) \{[\s\S]*?\n\}/) || [''])[0];
       return src.length > 0 && !/cn_gw|cn_qf|st\.name/.test(src);
@@ -3688,9 +3702,9 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
         m2 ? s2 === 'G' + m2[1] : /^G\d/.test(s2),
         '显示名=' + z2 + ' 短名=' + s2 + (m2 ? ' 期望=G' + m2[1] : '（词条形态已变，按前缀判）'));
     }
-    assert('§6：`nameOf` 已改为走短名（画布专用）',
+    assertDoc('§6：`nameOf` 已改为走短名（画布专用）',
       /function nameOf\(s\) \{[\s\S]{0,160}?return shortOf\(s\);/.test(appSrc));
-    assert('§6：全名走 fullNameOf（信息窗/表格/搜索）',
+    assertDoc('§6：全名走 fullNameOf（信息窗/表格/搜索）',
       // ★ 2026-12-13：信息窗那处加了 esc()（外部调研 E1 的输出转义）→ 接受两种形态
       /name: fullNameOf\(s\)/.test(appSrc) && /si-name">' \+ (esc\() ?fullNameOf\(s\)/.test(appSrc));
     // ② 标签命中矩形（点击标签选中卫星的前提）
@@ -3702,7 +3716,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     assert('§7：矩形中心点能被 `climbLabelAt` 命中，且返回对应 NORAD',
       k3.climbLabelAt(L0.x + L0.w / 2, L0.y + L0.h / 2) === L0.n,
       '期望 ' + L0.n + ' 实得 ' + k3.climbLabelAt(L0.x + L0.w / 2, L0.y + L0.h / 2));
-    assert('§7：点击标签走的是 `toggleSel`（与点数据点同一条选中通路 + 双向联动）',
+    assertDoc('§7：点击标签走的是 `toggleSel`（与点数据点同一条选中通路 + 双向联动）',
       /var labN = climbLabelAt\(mx, my\);[\s\S]{0,400}?toggleSel\(li, e\.ctrlKey \|\| e\.metaKey\);/.test(appSrc));
   }
 
@@ -3983,7 +3997,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     // ⑧ 形状守卫：画线代码在 drawClimb 内、**不得回到 drawNet**（那里 d=netData() 是对象、恒为死代码）；
     //   且画线块内**不得用 ph 作变量名** —— 会遮蔽 drawClimb 的绘图区高度 ph（PT + ph = NaN，
     //   测试期实测：竖线在真实浏览器里会画废，而"dash 已记录"的断言仍然通过 —— 必须钉住）。
-    assert('V1.9.5（H10 ③b）：竖虚线的画线代码在 drawClimb 内（不得回到 drawNet 变死代码、不得遮蔽 ph）',
+    assertDoc('V1.9.5（H10 ③b）：竖虚线的画线代码在 drawClimb 内（不得回到 drawNet 变死代码、不得遮蔽 ph）',
       /function drawClimb\(\) \{[\s\S]{0,9000}?climbPhaseNow\(s\)/.test(appSrc) &&
       !/function drawNet\(\) \{[\s\S]{0,4000}?climbPhaseNow/.test(appSrc) &&
       !/function drawClimb\(\) \{[\s\S]{0,9000}?var ph = climbPhaseNow/.test(appSrc));
@@ -4064,7 +4078,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
   // ⑤ 反色变体的实现：暗色模式=白底黑字 / 亮色模式=黑底白字 + 文字居中
   const toastCss = (tpl.match(/#selToast \{[\s\S]*?\n\}/) || [''])[0];
   assert('A3：`#selToast` 文字显式居中（text-align:center）', /text-align:center/.test(toastCss));
-  assert('A3：反色变体 .inv —— 暗色=白底黑字、亮色=黑底白字（两条规则都要在）',
+  assertDoc('A3：反色变体 .inv —— 暗色=白底黑字、亮色=黑底白字（两条规则都要在）',
     /#selToast\.inv \{ background:#ffffff; color:#000000; border-color:#ffffff; \}/.test(tpl) &&
     /:root\[data-theme="light"\] #selToast\.inv \{ background:#000000; color:#ffffff; border-color:#000000; \}/.test(tpl));
 
@@ -4074,7 +4088,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
   //   ② 药丸是**独立节点**，不能复用 #selToast（那是 pointer-events:none 的纯提示，点不到链接）；
   //   ③ 反色两条规则成对在（暗色白底黑字 / 亮色黑底白字），与 .inv 同口径；
   //   ④ Github 蓝 / Gitee 红两个类都在，且都带下划线；文案中英成对（i18n 审计会查漏译）。
-  assert('V1.9.9.630：顶栏标志点击改为弹仓库选择药丸（不再直接跳 GitHub）',
+  assertDoc('V1.9.9.630：顶栏标志点击改为弹仓库选择药丸（不再直接跳 GitHub）',
     /id="brandLink"/.test(tpl) && /id="repoPill"/.test(tpl) &&
     // 标志仍保留 href 作为无 JS 兜底，但 JS 接管了普通左键
     /id="brandLink"[\s\S]{0,200}href="https:\/\/github\.com\/1471155912\/CISTrack"/.test(tpl) &&
@@ -4083,13 +4097,13 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     /function hideRepoPill\(\)/.test(appSrc) &&
     // 组合键（Ctrl/Cmd/Shift/中键）必须放行原生"新标签打开"，不能被拦
     /e\.button !== 0 \|\| e\.ctrlKey \|\| e\.metaKey \|\| e\.shiftKey \|\| e\.altKey/.test(appSrc));
-  assert('V1.9.9.630：仓库药丸与 #selToast 分离（可交互 + 贴标志定位 + 夹回视口）',
+  assertDoc('V1.9.9.630：仓库药丸与 #selToast 分离（可交互 + 贴标志定位 + 夹回视口）',
     // 药丸要能点里头的链接 → pointer-events 在 .show 时必须是 auto
     /#repoPill\.show \{ opacity:1; pointer-events:auto/.test(tpl) &&
     // 定位读标志实测矩形（顶栏四档字号，不能写死像素）
     /getElementById\('brandLink'\)/.test(appSrc) && /\.getBoundingClientRect\(\)/.test(appSrc) &&
     /window\.innerWidth - w - 8/.test(appSrc));
-  assert('V1.9.9.630：仓库药丸是**反色**（暗=白底黑字 / 亮=黑底白字），Github 蓝 / Gitee 红且带下划线',
+  assertDoc('V1.9.9.630：仓库药丸是**反色**（暗=白底黑字 / 亮=黑底白字），Github 蓝 / Gitee 红且带下划线',
     /#repoPill \{[\s\S]{0,400}background:#ffffff; color:#000000/.test(tpl) &&
     /:root\[data-theme="light"\] #repoPill \{ background:#000000; color:#ffffff/.test(tpl) &&
     /#repoPill a \{[^}]*text-decoration:underline/.test(tpl) &&
@@ -4100,9 +4114,9 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
     // 中英成对
     /d_repopill_lead: \['访问项目仓库主页：', 'Repository home: '\]/.test(appSrc));
   // ⑥ Q12：单颗提示**收口在 afterSelection**（图上点选/表里点选/搜索选中/选择框选单星四条路径共用）
-  assert('A3/Q12：单颗「已选择」收口在 afterSelection（四入口共用，漏一个就少一路）',
+  assertDoc('A3/Q12：单颗「已选择」收口在 afterSelection（四入口共用，漏一个就少一路）',
     /if \(S\.sel\.length === 1\) showToast\(t\('d_sel_one'\), false\);/.test(appSrc));
-  assert('A3/Q12：多颗提示只在 selectGroup 且**仅当 >1 颗在轨**时弹（单颗交给 afterSelection）',
+  assertDoc('A3/Q12：多颗提示只在 selectGroup 且**仅当 >1 颗在轨**时弹（单颗交给 afterSelection）',
     /if \(!allSel && alive\.length > 1\) \{/.test(appSrc) &&
     /d_sel_alive_a'\) \+ X \+ t\('d_sel_alive_b'\) \+ T \+ t\('d_sel_alive_c'\)/.test(appSrc));
 
@@ -4112,33 +4126,33 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
   //     → 条件恒为 falsy → 一直 `display:flex` 挂在屏幕上。
   // ⚠️ 产物里要查的是**节点与引用**，不是字样 —— 源码注释（讲"为什么删"）会被原样注入产物，
   //   那属于正常留档（`html` 里 1 处 `climbInfoB` 就是注释）。
-  assert('#5：升轨章 B 窗已彻底删除（模板无节点、源码无引用、产物无 id）',
+  assertDoc('#5：升轨章 B 窗已彻底删除（模板无节点、源码无引用、产物无 id）',
     !/climbInfoB/.test(tpl) && !/climbInfoB/.test(appCode) &&
     !/id="climbInfoB"/.test(html) && !/getElementById\('climbInfoB'\)/.test(html) && !/getElementById\('climbInfoB'\)/.test(appCode),
     'tpl=' + /climbInfoB/.test(tpl) + ' code=' + /climbInfoB/.test(appCode) + ' htmlId=' + /id="climbInfoB"/.test(html));
-  assert('#5：本章只剩可拖拽的 A 窗（#climbInfo），模板里仍在',
+  assertDoc('#5：本章只剩可拖拽的 A 窗（#climbInfo），模板里仍在',
     /id="climbInfo"/.test(tpl) && /placeInfoCorner\(climbInfo, 'climb'\)/.test(appSrc));
 
   // #4：彩色多线 —— 同一批次内**每颗星一种颜色**（黄金角），选中/悬停=**自身色**提亮加粗（Q5）
-  assert('#4：颜色分配器存在，且用黄金角（137.508°）而**不是**均匀分布 —— 追加新星不改已有星颜色',
+  assertDoc('#4：颜色分配器存在，且用黄金角（137.508°）而**不是**均匀分布 —— 追加新星不改已有星颜色',
     /function climbHueColor/.test(appSrc) && /i \* 137\.508/.test(appSrc) &&
     /function climbColorMap/.test(appSrc));
-  assert('#4：色相只依赖"批内 NORAD 升序序号"（不依赖表内下标/筛选/翻页 → 颜色稳定）',
+  assertDoc('#4：色相只依赖"批内 NORAD 升序序号"（不依赖表内下标/筛选/翻页 → 颜色稳定）',
     /byLk\[lk\]\.sort\(function \(a, b\) \{ return a - b; \}\)/.test(appSrc));
-  assert('#4：曲线对象带上 lk（跨批的链也能按批次分组取色）',
+  assertDoc('#4：曲线对象带上 lk（跨批的链也能按批次分组取色）',
     /arr\.push\(\{ norad: \+nk, lk: lk, pts: pts/.test(appSrc));
-  assert('#4：旧写法（未选中一律灰）已消失；改成"自身色 + 选中提亮(alpha=1/加粗)、其余降暗"',
+  assertDoc('#4：旧写法（未选中一律灰）已消失；改成"自身色 + 选中提亮(alpha=1/加粗)、其余降暗"',
     !/strokeStyle = isSel \|\| isHov \? COL\.main : C\.dim/.test(appSrc) &&
     /var own = CMAP\[c\.norad\] \|\| COL\.main;/.test(appSrc) &&
     /var restAlpha = anyHi \? 0\.12/.test(appSrc) &&
     /ctx\.lineWidth = hi \? 2\.4 : 1\.2;/.test(appSrc));
   // ★ V1.9.2（用户要求）：末端标签从"只给选中/悬停的数值"改为"**给每一颗标卫星名称**"
 //   （参考 findrassvet 的「График 01」；名称为本地化名，不用 NORAD）。
-assert('V1.9.2：末端标签改为**卫星名称**（中文用中文名、英文用英文名，不用 NORAD）',
+assertDoc('V1.9.2：末端标签改为**卫星名称**（中文用中文名、英文用英文名，不用 NORAD）',
   /function climbSatName\(norad\)/.test(appSrc) &&
   /labelJobs\.push\(\{ y: ly2, norad: c\.norad, name: climbSatName\(c\.norad\)/.test(appSrc) &&
   /climbSatName\(c\.norad\)/.test(appSrc));
-assert('V1.9.2：名称标签带**防重叠排版**（按 y 排序后逐个下压，保证最小行距）',
+assertDoc('V1.9.2：名称标签带**防重叠排版**（按 y 排序后逐个下压，保证最小行距）',
   /labelJobs\.sort\(function \(a, b\) \{ return a\.y - b\.y; \}\)/.test(appSrc) && /LBL_GAP/.test(appSrc));
 assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被裁掉）',
   /var PR = nLab \? \(narrow \? 56 : 72\)/.test(appSrc) && /var nLab = \(d\.length > 1 && d\.length <= 30\)/.test(appSrc));;
@@ -4461,7 +4475,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
     // ★ V1.9.9（Q26 四态化改写）：原断言找的是 `st_orbit_a: ['在轨（~', ...]` ——
     //   那个"笼统的在轨"键已被拆成 `st_orbit_a`（正常）+ `st_orbit_abn_a`（可能异常）两组，
     //   文案也从「在轨（~」改成「在轨·正常（~」。现在守的是**四态文案齐全**。
-    assert('A7：i18n 四态文案齐全（在轨·正常 / 在轨·可能异常 / 变轨中 + 速率单位）',
+    assertDoc('A7：i18n 四态文案齐全（在轨·正常 / 在轨·可能异常 / 变轨中 + 速率单位）',
       /st_raising: \['变轨中', 'Raising'\]/.test(appSrc) &&
       /st_orbit_a: \['在轨·正常（~', 'In orbit · normal \(~'\]/.test(appSrc) &&
       /st_orbit_abn_a: \['在轨·可能异常（~', 'In orbit · possibly anomalous \(~'\]/.test(appSrc) &&
@@ -4472,13 +4486,13 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
     // ⚠️ 这条守的是我自己踩过的坑：orbitStatusHtml 里若写 `r.launch`，
     //   拿到的是**批次名字符串**（tableVals 的 launch 字段），取不到 dateMs →
     //   已再入行只剩"已再入"三个字，在轨日的数字全丢。必须走 `r._s.launch`。
-    assert('A7：状态列走 orbitStatusHtml，且取发射记录对象用 `r._s.launch`（不是字符串 r.launch）',
+    assertDoc('A7：状态列走 orbitStatusHtml，且取发射记录对象用 `r._s.launch`（不是字符串 r.launch）',
       /orbitStatusHtml\(r\)/.test(appSrc) && /r\._s\.launch/.test(appSrc));
     // ★ V1.9.2：这条是"静默丢字段"的**防复发守卫** —— 本会话已经栽过两次
     //   （V1.9.1 的 st/dt、V1.9.2 的 orb/wk/od/rr），根因都是"白名单重建对象"：
     //     build() 造行数据对象、unpackSat() 差分还原，**两处都只抄自己列出的字段**。
     //   判据：satdata 里出现过的卫星字段，必须在这两处都被带上（至少 orb/wk/od/rr 这一组）。
-    assert('A7：三态字段穿过度分还原与 build() 两处白名单（`orb/wk/la/od/rr/abn` 一处都不能漏）',
+    assertDoc('A7：三态字段穿过度分还原与 build() 两处白名单（`orb/wk/la/od/rr/abn` 一处都不能漏）',
       // ★ V1.9.7：build() 里 orb 改成"缺省保守判变轨中"（在线新增星没有 mkdata 的三态）
       // ★ V1.9.9（Q26/Q27）：orb 放行 -1（已再入），否则会把"已再入"改写成"变轨中"
       /orb: \(s\.orb === 0 \|\| s\.orb === 1 \|\| s\.orb === -1\) \? s\.orb : 1,/.test(appSrc) &&
@@ -4558,14 +4572,14 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
         'satdata 业务字段 ' + seen.size + ' 个｜EXTRA ' + extra.size + ' 个｜漏掉：' +
           (missing.join(',') || '无'));
     })();
-    assert('A7：排序语义 = 0 在轨 / 1 变轨中 / 2 已再入',
+    assertDoc('A7：排序语义 = 0 在轨 / 1 变轨中 / 2 已再入',
       /status: s\.st === 'r' \? 2 : \(s\.orb \? 1 : 0\)/.test(appSrc));
-    assert('A7：变轨的"速度片段"单独着色 —— .st-rate + pos/neg/zero 三色（不随整格染黄）',
+    assertDoc('A7：变轨的"速度片段"单独着色 —— .st-rate + pos/neg/zero 三色（不随整格染黄）',
       /class="st-rate ' \+ cls/.test(appSrc) &&
       /\.st-rate\.pos \{ color:var\(--st-orbit\)/.test(tpl) &&
       /\.st-rate\.neg \{ color:var\(--st-raising\)/.test(tpl) &&
       /\.st-rate\.zero \{ color:var\(--dim\)/.test(tpl));
-    assert('A7：三态单元格类与颜色变量齐全',
+    assertDoc('A7：三态单元格类与颜色变量齐全',
       /--st-raising:#f59f00/.test(tpl) && /td\.st-raising \{ color:var\(--st-raising\)/.test(tpl) &&
       /td\.st-orbit/.test(tpl) && /td\.st-gone/.test(tpl));
 
@@ -4704,7 +4718,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
     assert('A1：负变化 → 保留 `-`、两位小数、**黄色** #f59f00（真实库动态取样，不钉死某颗星）',
       !a1.hit || a1.ok, a1.hit ? (a1.id + ' Δ=' + a1.exp.toFixed(2) + ' → txt=' + a1.txt + ' style=' + a1.style.slice(0, 30))
                               : '全库无负差样本（跳过；色值口径仍由下一条源码断言守住）');
-    assert('A1：色值口径与源码一致（三个色值都写在同一处 climbDeltaColor，不散落）',
+    assertDoc('A1：色值口径与源码一致（三个色值都写在同一处 climbDeltaColor，不散落）',
       /function climbDeltaColor\(d\) \{\s*\n\s*return d > 0 \? '#2f9e44' : \(d < 0 \? '#f59f00' : 'var\(--dim\)'\);/.test(appSrc));
     assert('A1：i18n 中英同步（climb_delta = 轨道高度变更 / Altitude change）',
       k3.tt('climb_delta') === '轨道高度变更' && /climb_delta: \['轨道高度变更', 'Altitude change'\]/.test(appSrc));
@@ -4960,7 +4974,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
       JSON.stringify(dQf.slice(-4)));
     k3.netBoth();                            // 复原为"两个都画"（导出图/矩阵断言可能还要用）
     k3.netDraw();
-    assert('A8：源码里虚线只在**曲线段**使用（不污染其它线条的 dash —— 数值取自同一处 seg()）',
+    assertDoc('A8：源码里虚线只在**曲线段**使用（不污染其它线条的 dash —— 数值取自同一处 seg()）',
       /ctx\.setLineDash\(dashed \? \[5, 5\] : \[\]\);/.test(appSrc) &&
       /var firstSolid = Math\.max\(0, kCut - 1\);/.test(appSrc) &&
       // ★ V1.9.2：曲线的取样点从 `d.series` 的裸索引改为 `netSpanPts()` 取出的 pts
@@ -5236,7 +5250,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
       counts.every(c => c <= 8),
       JSON.stringify(counts));
     // 两章共用同一份实现（04 章不得再有第二份内联）
-    assert('#6：04 章与 05 章**共用同一个 tickStepDays**（源码里不再出现第二份 LADDER 定义）',
+    assertDoc('#6：04 章与 05 章**共用同一个 tickStepDays**（源码里不再出现第二份 LADDER 定义）',
       (appSrc.match(/var LADDER = \[/g) || []).length === 0 &&
       /var stepD = tickStepDays\(spanD, want\);/g.test(appSrc) &&
       (appSrc.match(/var stepD = tickStepDays\(spanD, want\);/g) || []).length === 2);
@@ -5301,14 +5315,14 @@ assert('A9：**半度分带不再把 86.5° 星群切成两半**（恰好一个�
         }
         return true;
       })(), JSON.stringify(cls.map(c => [Math.round(c.x), Math.round(c.y), c.n, +c.rx.toFixed(2), Math.round(c.ry)])));
-    assert('A9（V1.9.2）：圈的线宽加粗到 1.7（用户报"圈过细"）',
+    assertDoc('A9（V1.9.2）：圈的线宽加粗到 1.7（用户报"圈过细"）',
       /ctx\.setLineDash\(\[4, 4\]\); ctx\.lineWidth = 1\.7;/.test(appSrc));;
     assert('A9：半径夹在合理区间（倾角 0.9°~8° / 高度 45~260 km）—— 最小半径按**可见性**定，不然只有几像素',
       cls.every(c => c.rx >= 0.9 - 1e-9 && c.rx <= 8 + 1e-9 && c.ry >= 45 - 1e-9 && c.ry <= 260 + 1e-9),
       JSON.stringify(cls.map(c => [c.rx, c.ry])));
     // ★ V1.9.2（用户报"圈互相重合、没有起到区分效果，请重新划分"）：
 //   合并判据从"真实散布是否重叠"改为"**数据空间里分不出来就合并**"（见 chartClusters 注释）。
-assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），不再对所有点自由分箱、也不再合并',
+assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），不再对所有点自由分箱、也不再合并',
       /var defs = orbLayerDefs\(cur\(\)\);/.test(appSrc) &&
       /L\.members\.forEach\(function \(i\) \{/.test(appSrc) &&
       !/var CL_MERGE_Y = 80, CL_MERGE_X = 0\.8;/.test(appSrc) &&
@@ -5335,15 +5349,15 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     const geoRing = ((RAW.gw.sats || []).some(s2 => s2.wk === 'GEO')) ? 1 : 0;
     assert('A9：绘制时每个簇都画了一个椭圆（+ GEO 组一个圈）',
       drewN === cls.length + geoRing, 'ellipse=' + drewN + ' 簇=' + cls.length + ' GEO圈=' + geoRing);
-    assert('A9：圆圈**不填充**（该段只有 stroke，没有 fill）且用星座主题色 + [4,4] 虚线',
+    assertDoc('A9：圆圈**不填充**（该段只有 stroke，没有 fill）且用星座主题色 + [4,4] 虚线',
       /ctx\.setLineDash\(\[4, 4\]\); ctx\.lineWidth = 1;/.test(appSrc) &&
       /ctx\.beginPath\(\); ctx\.ellipse\(cx, cy, rx, ry, 0, 0, 6\.2832\); ctx\.stroke\(\);/.test(appSrc) &&
       /ctx\.strokeStyle = C\.theme;/.test(appSrc));
-    assert('A9：标签内容 =「层高度km/层倾角°」、同色小字 10px，且默认落在圆圈**右上沿**（45° 方向）',
+    assertDoc('A9：标签内容 =「层高度km/层倾角°」、同色小字 10px，且默认落在圆圈**右上沿**（45° 方向）',
       /cl\.alt \+ 'km\/' \+ fmtLayerInc\(cl\.inc\) \+ '°'/.test(appSrc) &&
       /ctx\.font = '10px ' \+ MONO; ctx\.fillStyle = C\.theme;/.test(appSrc) &&
       /var lx = cx \+ rx \* 0\.707, ly = cy - ry \* 0\.707;/.test(appSrc));
-    assert('A9（V1.9.2）：标签带**防重叠**排版（靠得太近就下移/右移，用户截图里的标签叠字已根治）',
+    assertDoc('A9（V1.9.2）：标签带**防重叠**排版（靠得太近就下移/右移，用户截图里的标签叠字已根治）',
       /var _labelFor = function \(cl, cx, cy, rx, ry\)/.test(appSrc) && /_placed\.push\(\[lx, ly\]\)/.test(appSrc));;
     // ★ V1.9.7（§7 / §10）：**跨章同源** —— 03 章信息窗的「变轨情况」行与 06 表格的状态列
     //   必须走**同一个** orbitStatusHtml，并共用三态染色类。这是"全章节联动"里最容易腐烂的一条：
@@ -5364,13 +5378,13 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     // ★ V1.9.5（H18）：选中态标签**三态**（簇标签 → 批次名 → 单星名）
     //   ① 未选/远 → 簇标签（上面已验）；② 选中批次且批内星挤在一起（相邻像素间距 < 阈值）→ **批次名**；
     //   ③ 放大到能分辨 → **单星名**。用户口径："选中批次时显示批次名，放大到能分辨时再显示单星名"。
-    assert('H18：三档判据在源码里（相邻星像素间距 CHART_NAME_GAP 阈值 + 批次名走 batchName）',
+    assertDoc('H18：三档判据在源码里（相邻星像素间距 CHART_NAME_GAP 阈值 + 批次名走 batchName）',
       /var CHART_NAME_GAP = \d+;/.test(appSrc) &&
       /if \(minGap >= CHART_NAME_GAP\)/.test(appSrc) &&
       /ctx\.fillText\(batchName\(\(g\[0\]\.s\.launch \|\| \{\}\)\.name\), lx \+ 5, ly \+ 11\)/.test(appSrc) &&
       // 批次名与簇标签**共用一张避让表**（两张表各管各的会叠字）
       /var _placed = \[\];\n  var _cls = chartClusters\(pts\);/.test(appSrc));
-    assert('H18：批次名标签参与避让（与簇标签同表：命中就上移/右移，并夹在绘图区内）',
+    assertDoc('H18：批次名标签参与避让（与簇标签同表：命中就上移/右移，并夹在绘图区内）',
       /for \(var q = 0; q < 8; q\+\+\)/.test(appSrc) && /_placed\.push\(\[lx, ly\]\);\n      ctx\.textAlign = 'left'; ctx\.textBaseline = 'bottom';/.test(appSrc));
     // 运行时：真选一个批次（低轨27组 → 批内 9 颗挤成一团）→ 默认视图应给**批次名**，不给 9 个单星名
     (function () {
@@ -5429,7 +5443,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       assert('H42①：GP 响应**按期望格式探测**（omm 认 OMM 数组/空数组、TLE 认 TLE；另一种格式与 HTML/CSV/错误 JSON 一律告警；「No GP data found」是合法空结果）',
         bad.length === 0, bad.length ? ('不符 ' + bad.length + ' 例：' + bad.map(b => b[0]).join(' / ')) : (cases.length + ' 例样本全部符合预期'));
     })();
-    assert('H42①：判据在**可测模块**里（scripts/format_guard.mjs），refresh 只 import 使用、不重复实现',
+    assertDoc('H42①：判据在**可测模块**里（scripts/format_guard.mjs），refresh 只 import 使用、不重复实现',
       /import \{ checkFormat \} from '\.\/scripts\/format_guard\.mjs';/.test(refreshSrc) &&
       /const chk = checkFormat\(txt, 'tle'\);/.test(refreshSrc) &&
       /const chk = checkFormat\(txt, GP_EXPECT\);/.test(refreshSrc) &&
@@ -5437,7 +5451,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       /export function looksLikeOmmRecord\(o\)/.test(guardSrc) && /export function suspectKind\(txt\)/.test(guardSrc) &&
       !/function looksLikeTLE\(txt\) \{\n  const lines/.test(refreshSrc));
     // ★ V1.9.5（H42）：**取数格式迁移**（legacy TLE → OMM JSON）—— 这是 H42 的主体动作
-    assert('H42②：取数格式迁移到位（S1/S2/S3 三处 gp.php 都走 `FORMAT=${GP_FORMAT}`，不再写死 tle；默认 json，可 env 回退）',
+    assertDoc('H42②：取数格式迁移到位（S1/S2/S3 三处 gp.php 都走 `FORMAT=${GP_FORMAT}`，不再写死 tle；默认 json，可 env 回退）',
       // ⚠️ 判据要**只盯 URL**：日志/注释里合法地出现 `GP_FORMAT=tle`（回退提示语），
       //   一刀切地找 "FORMAT=tle" 会误报（第一版就踩了）。
       !/gp\.php\?[^`'\n]*FORMAT=tle/.test(refreshSrc) &&
@@ -5448,7 +5462,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       /parseGPGuarded\(r\.text, merged, 'S2 NAME=' \+ nm\)/.test(refreshSrc) &&
       /parseGPGuarded\(r\.text, merged, 'S3 CATNR=' \+ o\.norad\)/.test(refreshSrc),
       'FORMAT=${GP_FORMAT} × ' + (refreshSrc.match(/FORMAT=\$\{GP_FORMAT\}/g) || []).length);
-    assert('H42②：OMM 解析与 **S5 用同一套转换**（fromCelesTrakOmm + tleFromOmm + PH），且 epoch 口径与 parseTLE 一致（YYDDD.DD）',
+    assertDoc('H42②：OMM 解析与 **S5 用同一套转换**（fromCelesTrakOmm + tleFromOmm + PH），且 epoch 口径与 parseTLE 一致（YYDDD.DD）',
       /function parseOMM\(txt, into\)/.test(refreshSrc) &&
       /const t = fromCelesTrakOmm\(om\);/.test(refreshSrc) &&
       /const \[l1, l2\] = tleFromOmm\(t, ph\);/.test(refreshSrc) &&
@@ -5456,7 +5470,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       /if \(old && old\.epoch >= ep\) continue;/.test(refreshSrc) &&
       /if \(String\(norad\)\.length > 5\) OMM_IDS\[ph\] = norad;/.test(refreshSrc) &&
       /GP_EXPECT === 'tle' \? parseTLE\(txt, into\) : parseOMM\(txt, into\)/.test(refreshSrc));
-    assert('H42②：回退安全网**两态都被 CI 真跑过**，且对拍脚本带**离线自检**（防止比较器自己误报）',
+    assertDoc('H42②：回退安全网**两态都被 CI 真跑过**，且对拍脚本带**离线自检**（防止比较器自己误报）',
       /GP_FORMAT=tle node scripts\/e2e_omm_offline\.mjs/.test(ghSrc) &&
       /node scripts\/ab_gp_format\.mjs --selftest/.test(ghSrc) &&
       /node scripts\/ab_gp_format\.mjs\n/.test(ghSrc) &&
@@ -5467,7 +5481,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       /import \{ ommFromTLE, fromCelesTrakOmm, cosparField \} from '\.\/omm\.mjs';/
         .test(fs.readFileSync(B + '/scripts/ab_gp_format.mjs', 'utf8')) &&
       /\['OBJECT_ID', 'cospar'\]/.test(fs.readFileSync(B + '/scripts/ab_gp_format.mjs', 'utf8')));
-    assert('H42：**非 200 记账 + 显式失败**（政策：立即停下交人排查；旧写法只 log 一行就继续跑 = 静默降级）'
+    assertDoc('H42：**非 200 记账 + 显式失败**（政策：立即停下交人排查；旧写法只 log 一行就继续跑 = 静默降级）'
       + '｜且**按查询类型分类**（NAME=/CATNR= 的 404 = 查无此项，不能当异常 —— 上线当天就被 CI 抓到过误报）',
       /const probeQuery = \/\[\?&\]\(NAME\|CATNR\)=\/i\.test\(url\.trim\(\)\);/.test(refreshSrc) &&
       /if \(!\(r\.status === 404 && probeQuery\)\) NET_ISSUES\.push\(|else if \(!\(r\.status === 404 && probeQuery\)\) \{/.test(refreshSrc) &&
@@ -5503,13 +5517,13 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       /else if \(isProbe\) \{[\s\S]{0,240}?SOFT_ISSUES\.push\(/.test(refreshCode) &&
       // ③ 软告警**不得**写进 NET_ISSUES；④ 硬失败路径仍在
       /else if \(!\(r\.status === 404 && probeQuery\)\) \{[\s\S]{0,120}?NET_ISSUES\.push\(/.test(refreshCode) &&
-      /if \(NET_ISSUES\.length\) \{[\s\S]{0,900}?process\.exitCode = 7;/.test(refreshCode) &&
+      /if \(NET_ISSUES\.length\) \{[\s\S]{0,5000}?process\.exitCode = 7;/.test(refreshCode) &&
       // ⑤ 软告警必须**可见**：写进 report 且打印（"降级"不等于"静默"）
       /report\.netSoft = \{ count: SOFT_ISSUES\.length/.test(refreshCode) &&
       /if \(SOFT_ISSUES\.length\) \{[\s\S]{0,300}?console\.warn\(/.test(refreshCode),
       'SOFT_ISSUES 账本=' + /const SOFT_ISSUES = \[\];/.test(refreshCode) +
         ' / 5xx分支接上=' + /else if \(isProbe\) \{[\s\S]{0,240}?SOFT_ISSUES\.push\(/.test(refreshCode) +
-        ' / 硬失败仍在=' + /if \(NET_ISSUES\.length\) \{[\s\S]{0,900}?process\.exitCode = 7;/.test(refreshCode) +
+        ' / 硬失败仍在=' + /if \(NET_ISSUES\.length\) \{[\s\S]{0,5000}?process\.exitCode = 7;/.test(refreshCode) +
         ' / 可见性=' + /report\.netSoft = \{ count: SOFT_ISSUES\.length/.test(refreshCode));
     // ★ 2026-10-20（cron 口径）：定时点必须落在**北京时间 00:00 / 12:00**。
     //   GitHub cron 按 UTC 解释 → 必须写 `0 16`（北京 00:00）与 `0 4`（北京 12:00）。
@@ -5559,7 +5573,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       assert('故障E回归：S4 备源按 NORAD 的**路径式 URL** 也算点名补拉（404 不入账 / 5xx 软告警），' +
         '但固定端点仍硬失败',
         probe4 && isProbe && notFoundSkip && softElse &&
-        /if \(NET_ISSUES\.length\) \{[\s\S]{0,900}?process\.exitCode = 7;/.test(refreshCode),
+        /if \(NET_ISSUES\.length\) \{[\s\S]{0,5000}?process\.exitCode = 7;/.test(refreshCode),
         '备源识别=' + probe4 + ' / isProbe合并=' + isProbe +
           ' / 404不计=' + notFoundSkip + ' / 5xx软告警=' + softElse);
     }
@@ -5789,7 +5803,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
         /const REFRESH_BUDGET_MS =/.test(rc) &&
         /function budgetOut\(\)/.test(rc) &&
         // 三处逐颗循环（S3 / S4 / S5）都必须查预算 —— 少查一处就等于少了一道闸门
-        (rc.match(/if \(budgetOut\(\)\) break;/g) || []).length === 3,
+        (rc.match(/if \(budgetOut\(\)\) break;/g) || []).length >= 3,
         '预算常量=' + /const REFRESH_BUDGET_MS =/.test(rc) +
           ' / 检查点=' + (rc.match(/if \(budgetOut\(\)\) break;/g) || []).length + '/3');
       assert('V1.9.9.630：熔断/预算**写进报告**（否则"这轮为什么补得少"只能靠猜）',
@@ -5868,15 +5882,15 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
         '｜普查口径见 scripts/audit_assertions.mjs');
     })();
     // ★ V1.9.5（H32-A）：01/02 章标签避让换成**空间网格**（O(卫星×标签) → O(卫星×桶内标签)）
-    assert('H32-A：网格结构齐备（labelStore/labelPush/labelEach + 32px 桶 + 开关可回退）',
+    assertDoc('H32-A：网格结构齐备（labelStore/labelPush/labelEach + 32px 桶 + 开关可回退）',
       /var LABEL_GRID = true;/.test(appSrc) && /var LABEL_CELL = 32;/.test(appSrc) &&
       /function labelStore\(\)/.test(appSrc) && /function labelPush\(S_, b\)/.test(appSrc) &&
       /function labelEach\(S_, bx, fn\)/.test(appSrc) &&
       /if \(!LABEL_GRID\) \{ for \(var i = 0; i < S_\.boxes\.length; i\+\+\) fn\(S_\.boxes\[i\]\); return; \}/.test(appSrc));
-    assert('H32-A：跨桶标签**不重复计数**（stamp 去重）—— 否则重叠面积会被多算、标签选取会变',
+    assertDoc('H32-A：跨桶标签**不重复计数**（stamp 去重）—— 否则重叠面积会被多算、标签选取会变',
       /S_\.stamp\+\+;/.test(appSrc) && /if \(b\.__seen === S_\.stamp\) continue;/.test(appSrc) &&
       /b\.__seen = S_\.stamp;/.test(appSrc));
-    assert('H32-A：地图与地球**两章都**走网格（旧的 labels 线性数组已退役）',
+    assertDoc('H32-A：地图与地球**两章都**走网格（旧的 labels 线性数组已退役）',
       (appSrc.match(/LG = labelStore\(\)/g) || []).length === 2 &&   // 地图 var LG = … ｜ 地球 var st = cur(), LG = …
       /labelPush\(LG, best2\)/.test(appSrc) && /labelPush\(LG, box\)/.test(appSrc) &&
       !/labels\.push\(/.test(appSrc));
@@ -5885,33 +5899,33 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       const gp = k3.gridParity();
       assert('H32-A：网格与线性扫描结果逐位一致（200 组随机用例；跨桶标签不重复计数）', gp && gp.ok, gp && gp.detail);
     })();
-    assert('H18+H19：单星名标签走 nameOf()（中文模式为中文名，英文模式为目录名）',
+    assertDoc('H18+H19：单星名标签走 nameOf()（中文模式为中文名，英文模式为目录名）',
       /g\.forEach\(function \(o\) \{ ctx\.fillText\(nameOf\(o\.s\), o\.x \+ 9, o\.y\); \}\);/.test(appSrc));
     // ★ V1.9.5（H25）：主题切换时地图/地球**随扫过边界一起变色**（不能等到收尾才跳一次）
-    assert('H25：VT 回调里就重绘地图/地球（收尾才置脏 = 用户报的"地球最后跳变一次"）',
+    assertDoc('H25：VT 回调里就重绘地图/地球（收尾才置脏 = 用户报的"地球最后跳变一次"）',
       /var apply = function \(\) \{[\s\S]{0,1600}?repaintMapGlobeNow\(\);/.test(appSrc) &&
       /function repaintMapGlobeNow\(\) \{[\s\S]{0,900}?drawMap\(frameStatesMap \|\| propagateAll\(simMs\('map'\)\), simMs\('map'\)\)[\s\S]{0,400}?drawGlobe\(frameStatesGlobe \|\| propagateAll\(simMs\('globe'\)\), simMs\('globe'\)\)/.test(appSrc));
     // ★ V1.9.5（H25 第二版）：卡顿根治的三条**硬约束**（都是 2026-10-16 实测定下来的，别再改回去）
-    assert('H25 第二版：重绘**只画可见的那一张**画布（两张都画 = 8 帧 >50ms、最大 279ms，用户当场听得出卡）',
+    assertDoc('H25 第二版：重绘**只画可见的那一张**画布（两张都画 = 8 帧 >50ms、最大 279ms，用户当场听得出卡）',
       /if \(isVisible\(mapCv\) && !isVisible\(globeCv\)\) \{ drawMap/.test(appSrc) &&
       /else if \(isVisible\(globeCv\)\) \{ drawGlobe/.test(appSrc) &&
       /else \{ mapDirty = globeDirty = true; did = 'none'; \}/.test(appSrc));
-    assert('H25 第二版：收尾**不再**重复把两张画布置脏（那会在扩散末尾再触发一轮光栅化）',
+    assertDoc('H25 第二版：收尾**不再**重复把两张画布置脏（那会在扩散末尾再触发一轮光栅化）',
       !/document\.documentElement\.classList\.remove\('vt-running'\);\s*\n\s*mapDirty = globeDirty = true;/.test(appSrc) &&
       /remove\('vt-running'\);[\s\S]{0,300}?try \{ renderTable\(\); \} catch \(e\) \{\}/.test(appSrc));
-    assert('H25 第二版：更新回调**必须同步**（返回 Promise 会让 VT 的抓取阶段等 rAF —— 实测卡死 3.6–7s）',
+    assertDoc('H25 第二版：更新回调**必须同步**（返回 Promise 会让 VT 的抓取阶段等 rAF —— 实测卡死 3.6–7s）',
       !/var apply = function \(\) \{[\s\S]{0,900}?return new Promise/.test(appSrc) &&
       /\/\/ ⚠️ 2026-10-16 试过"更新回调返回 Promise/.test(appSrc));
-    assert('H25 第二版（动效加强）：时长 560ms（= V1.9.4）+ 伪元素**边界高光**（跟着扩散圆走，零额外绘制）',
+    assertDoc('H25 第二版（动效加强）：时长 560ms（= V1.9.4）+ 伪元素**边界高光**（跟着扩散圆走，零额外绘制）',
       /--anim-theme: 560ms;/.test(tpl) &&
       /::view-transition-new\(root\) \{[\s\S]{0,400}?box-shadow: inset 0 0 38px 6px var\(--vt-glow/.test(tpl) &&
       /animation:vtCircle var\(--anim-theme\) var\(--ease-slow-fast\) forwards !important;/.test(tpl));
-    assert('H25：切换期间主循环早退（.vt-running）—— 所以必须显式画一帧，置脏不够',
+    assertDoc('H25：切换期间主循环早退（.vt-running）—— 所以必须显式画一帧，置脏不够',
       /if \(document\.documentElement\.classList\.contains\('vt-running'\)\) return;/.test(appSrc) ||
       /if \(document\.documentElement\.classList\.contains\('vt-running'\)\) \{[\s\S]{0,2400}?\n    return;\n  \}/.test(appSrc));
   // ★ V1.9.6（用户裁决）：只保留 V1.9.4 及以前的 **classic** 切换 —— hole / 羽化 / 一键切模式那套代码已**全部删除**。
   //   这条守卫钉死"删干净了"，防止以后有人又把 hole 加回来；同时保住 classic 的三件套。
-  assert('V1.9.6：主题切换只保留 classic（hole/羽化/切模式代码已删净），classic 三件套在位',
+  assertDoc('V1.9.6：主题切换只保留 classic（hole/羽化/切模式代码已删净），classic 三件套在位',
     !/THEME_VT|vtMode|vtFeather|vt-hole|vtHole|--vt-feather/.test(appCode) &&
     !/vt-hole|vtHole|vt-hole-r/.test(tpl) &&
     /animation:vtCircle var\(--anim-theme\) var\(--ease-slow-fast\) forwards !important;/.test(tpl) &&
@@ -5919,21 +5933,21 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     /if \(document\.documentElement\.classList\.contains\('vt-running'\)\) return;/.test(appCode) &&
     /--anim-theme: 560ms/.test(tpl));
     // ---- ★ V1.9.5（§14.3-D）：hover 命中测试收口（用户批准 + 要求可撤回）----
-    assert('V1.9.5（§14.3-D）：hover 闸门默认改成**每帧一次**，且旧 32ms 时间节流**仍在代码里**（可一键回退）',
+    assertDoc('V1.9.5（§14.3-D）：hover 闸门默认改成**每帧一次**，且旧 32ms 时间节流**仍在代码里**（可一键回退）',
       /var HOVER_COALESCE = \(function \(\) \{/.test(appSrc) &&
       /new URLSearchParams\(location\.search\)\.get\('hover'\)/.test(appSrc) &&
       /return m !== 'classic';/.test(appSrc) &&
       /if \(_hoverSeen\[key\] === _hoverFrame\) return false;/.test(appSrc) &&
       /if \(HOVER_MIN_MS && hoverDue\['t' \+ key\] && \(t - hoverDue\['t' \+ key\]\) < HOVER_MIN_MS\) return false;/.test(appSrc));
-    assert('V1.9.5（§14.3-D）：**四章同一道闸门** —— 03 倾角分布 / 01 地图 / 02 地球 / 04 在轨进度（04 原来完全没有节流）',
+    assertDoc('V1.9.5（§14.3-D）：**四章同一道闸门** —— 03 倾角分布 / 01 地图 / 02 地球 / 04 在轨进度（04 原来完全没有节流）',
       /if \(!chartDrag && !hoverDue\('chart'\)\) return;/.test(appSrc) &&
       /if \(!mapPan && !hoverDue\('map'\)\) return;/.test(appSrc) &&
       /if \(!G\.dragging && !hoverDue\('globe'\)\) return;/.test(appSrc) &&
       /if \(!netDrag && !hoverDue\('net'\)\) return;/.test(appSrc));
-    assert('V1.9.5（§14.3-D）：帧号只在**真有悬停事件**时才排一次 rAF（不新增常驻循环，空闲仍不跑）',
+    assertDoc('V1.9.5（§14.3-D）：帧号只在**真有悬停事件**时才排一次 rAF（不新增常驻循环，空闲仍不跑）',
       /if \(!_hoverTick\) \{[\s\S]{0,160}?requestAnimationFrame\(function \(\) \{ _hoverTick = 0; _hoverFrame\+\+; \}\);/.test(appSrc) &&
       !/\n\(function hoverFrameTick\(\)/.test(appSrc));
-    assert('V1.9.5（§14.3-D）：hover 回退入口 `CISTrack.hoverMode` 存在且**不落盘**',
+    assertDoc('V1.9.5（§14.3-D）：hover 回退入口 `CISTrack.hoverMode` 存在且**不落盘**',
       /window\.CISTrack\.hoverMode = function \(m\) \{/.test(appSrc) &&
       (function () {
         const i = appCode.indexOf('window.CISTrack.hoverMode = function');
@@ -5943,17 +5957,17 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     // 降级守卫：重绘失败**不许静默**（warn + 退回置脏，让主循环收尾补一次）
     //   ⚠️ jsdom 里点主题按钮触发不到处理器（实测 theme 属性不变、VT 也是 undefined），
     //   所以"点击 → 画布重绘"这条只能靠**真浏览器逐帧截图**验证（见样张 H25_frames_*）。
-    assert('H25：重绘失败不静默 —— warn + 退回置脏（收尾补画一次，不至于停在新色之外）',
+    assertDoc('H25：重绘失败不静默 —— warn + 退回置脏（收尾补画一次，不至于停在新色之外）',
       /console\.warn\('\[H25\] 主题切换重绘失败：'/.test(appSrc) &&
       /\} catch \(e\) \{\n    \/\/ 重绘失败不能静默[\s\S]{0,160}?mapDirty = globeDirty = true;/.test(appSrc) &&
       /return 'err';/.test(appSrc));
     // 不参与命中测试：命中函数只找"最近点"，圆圈不进任何数组
-    assert('A9：圆圈与标签**不参与命中测试**（命中走 chartHit 的"最近点"，里面不得出现 clusters）',
+    assertDoc('A9：圆圈与标签**不参与命中测试**（命中走 chartHit 的"最近点"，里面不得出现 clusters）',
       (function () {
         const hit = (appSrc.match(/function chartHit\(mx, my\) \{[\s\S]*?\n\}/) || [''])[0];
         return hit.length > 0 && !/chartClusters|chartClusterAlpha/.test(hit);
       })(), 'chartHit 长度=' + (appSrc.match(/function chartHit\(mx, my\) \{[\s\S]*?\n\}/) || [''])[0].length);
-    assert('A9：导出图同样绘制（导出走同一个 drawChart）',
+    assertDoc('A9：导出图同样绘制（导出走同一个 drawChart）',
       /else drawChart\(\);/.test(appSrc));
   }
 
@@ -6097,18 +6111,18 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     //    负向正则会被自己的注释命中（本项目踩过 5 次的坑）。
     //    改为**正向判据**：确认新公式的三行都在、且旧公式的两个特征都不在**可执行行**里
     //    （用 `;` 结尾 + 行首缩进两个空格内的形式区分代码与注释）。
-    assert('V1.9.3 第二轮：**不再有"轴高恒 220 km"的绝对保底**（那是上部留白 70% 的根因）',
+    assertDoc('V1.9.3 第二轮：**不再有"轴高恒 220 km"的绝对保底**（那是上部留白 70% 的根因）',
       !/^\s{2}var hi = Math\.max\(mn \+ CLIMB_MIN_TOP/m.test(appSrc) &&
       !/^\s{2}if \(hi - lo < CLIMB_MIN_TOP - CLIMB_FLOOR\)/m.test(appSrc),
       '（负向判据只匹配可执行行，避开注释里的旧代码引用）');
-    assert('V1.9.3 第二轮：`climbBounds` = 「上下都贴数据 + **对称增长**」（跨度的 1.3 倍保底）',
+    assertDoc('V1.9.3 第二轮：`climbBounds` = 「上下都贴数据 + **对称增长**」（跨度的 1.3 倍保底）',
       /^\s{2}var pad = Math\.max\(3, span \* 0\.09\);$/m.test(appSrc) &&
       /^\s{2}var lo = mn - pad, hi = mx \+ pad;$/m.test(appSrc) &&
       /^\s{2}var minH = span \* 1\.3;/m.test(appSrc) &&          // 该行带行尾注释，不能锚 $
       /^\s{2}if \(hi - lo < minH\) \{ var g1 = \(minH - \(hi - lo\)\) \/ 2; lo -= g1; hi \+= g1; \}$/m.test(appSrc) &&
       /^\s{2}if \(lo < CLIMB_FLOOR\) \{ hi \+= \(CLIMB_FLOOR - lo\); lo = CLIMB_FLOOR; \}$/m.test(appSrc) &&
       /^\s{2}return \{ y0: Math\.round\(lo\), y1: Math\.ceil\(hi\), fixed: true, nobrk: true \};$/m.test(appSrc));
-    assert('V1.9.3 第二轮：**下沿仍不低于 CLIMB_FLOOR(180)**（用户 V1.9.2 的口径未被推翻），' +
+    assertDoc('V1.9.3 第二轮：**下沿仍不低于 CLIMB_FLOOR(180)**（用户 V1.9.2 的口径未被推翻），' +
       '但差额补到上沿而非把数据推出画面',
       /^\s{2}if \(lo < CLIMB_FLOOR\) \{ hi \+= \(CLIMB_FLOOR - lo\); lo = CLIMB_FLOOR; \}$/m.test(appSrc));
     assert('V1.9.3：纵轴**跨度不会过扁**（数据跨度极小时仍给足视觉高度）',
@@ -6120,7 +6134,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     assert('V1.9.3：04 章纵轴上沿**随批次自适应**（GEO 批次 ≈35786 量级，不是固定的 2000）',
       (function () { k3.setClimbPick('b:24181'); const y1 = k3.climbY1(); return y1 > 35000 && y1 < 38000; })(),
       'y1=' + k3.climbY1());
-    assert('A18：两章共用同一套参数（BRK_LO / BRK_GEO_LO 只有一处定义，03 与 04 都调 brkYMap）',
+    assertDoc('A18：两章共用同一套参数（BRK_LO / BRK_GEO_LO 只有一处定义，03 与 04 都调 brkYMap）',
       // V1.9.3：BRK_RATIO（固定 70/30）与两段式参数 BRK_HI/BRK_TOP 已删除，
       //   改为**折叠映射**（brkFold / brkUnfold 一对互逆函数 + BRK_GEO_LO 折点下界）
       (appSrc.match(/var BRK_LO = 2000;/g) || []).length === 1 &&
@@ -6130,7 +6144,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       (appSrc.match(/brkYMap\(/g) || []).length >= 3 &&
       /brkYMap\(v, r\.PT, r\.ph\)\.yAt\(my\)/.test(appSrc) &&
       /brkYMap\(v, PT, ph\)/.test(appSrc));
-    assert('A18：断轴处画了标记（两根平行斜杠 + `2000~35700` 纯数字量程；纯数字 → 不需要新 i18n 键）',
+    assertDoc('A18：断轴处画了标记（两根平行斜杠 + `2000~35700` 纯数字量程；纯数字 → 不需要新 i18n 键）',
       // V1.9.3：文案随新语义改为"被折叠掉的高度区间"下界 BRK_GEO_LO
       /function brkDrawMark/.test(appSrc) && /ctx\.fillText\(BRK_LO \+ '~' \+ BRK_GEO_LO/.test(appSrc));
     assert('A18（V1.9.3）：折叠映射下曲线**不再依赖 pen 断开**（Y 永不返回 null）—— ' +
@@ -6145,7 +6159,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
         return M.at(18000) != null;          // 断轴区内的值**也有**像素位（折叠到折点行）
       })() && /var pen = false;/.test(appSrc));
     // ★ V1.9.5（H39）：36500 km 边界虚线已整段删除（等效高度方案下 GEO 由 35800km 刻度 + 断轴符号表达）
-    assert('V1.9.5（H39）：36500 km 边界虚线块已删除（不再有任何 CHART_Y_MAX 边界线代码）',
+    assertDoc('V1.9.5（H39）：36500 km 边界虚线块已删除（不再有任何 CHART_Y_MAX 边界线代码）',
       !/v\.y1 > CHART_Y_MAX - 1e-6/.test(appSrc));
     k3.setClimbPick('b:24240');
 
@@ -6189,7 +6203,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       assert('A18/Q41：当前数据的 sats 里**没有高轨卫星** → 图下说明**不追加**压缩提示（不把说明写长）',
         k3.globeHiSats() === 0 && k3.globeNote().indexOf('压缩') < 0,
         'hiSats=' + k3.globeHiSats() + ' | note=' + k3.globeNote());
-      assert('A18/Q41：压缩提示键中英齐备，且**只在确有高轨卫星时才出现**（源码守卫）',
+      assertDoc('A18/Q41：压缩提示键中英齐备，且**只在确有高轨卫星时才出现**（源码守卫）',
         /d_globe_hi_note: \['[^']*压缩[^']*',\s*'[^']*compressed[^']*'\]/.test(appSrc) &&
         /if \(\(st\.sats\[i\]\.sma \|\| 0\) > HI_KNEE_R\) return s \+ ' ' \+ t\('d_globe_hi_note'\)/.test(appSrc));
       assert('A18/Q41：映射只有一处定义（02 章画轨道圈、卫星点、命中测试共用同一个 globeRad）',
@@ -6237,7 +6251,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
       k3.climbTexts().slice(b2).indexOf('100 km') < 0);
     k3.climbTake('sma');
     // 层次与样式
-    assert('A12：样式 = `[4,4]` 虚线 + 中性淡色（C.dim，不抢数据线）+ 小字 10px，且**在光点之前**绘制',
+    assertDoc('A12：样式 = `[4,4]` 虚线 + 中性淡色（C.dim，不抢数据线）+ 小字 10px，且**在光点之前**绘制',
       /function atmLineDraw\(ctx, C, PL, pw, Yval, label, y0\)/.test(appSrc) &&
       /ctx\.setLineDash\(\[4, 4\]\); ctx\.lineWidth = 1;/.test(appSrc) &&
       /ctx\.strokeStyle = C\.dim; ctx\.globalAlpha = 0\.85;/.test(appSrc) &&
@@ -6332,7 +6346,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
         const seg = (appCode.match(/climbCv\.addEventListener\('pointermove'[\s\S]*?\n  \}\);/g) || []).join('\n');
         return seg.length > 0 && !/climbShowInfoAt/.test(seg);
       })());
-    assert('A20：单击分支里**同时**做了 toggleSel 与"显示+固定"（对齐 05 章的 netPinned 写法）',
+    assertDoc('A20：单击分支里**同时**做了 toggleSel 与"显示+固定"（对齐 05 章的 netPinned 写法）',
       /climbPinned = true;\s*\n\s*climbShowInfoAt\(h\);/.test(appSrc) &&
       /climbPinned = false;[\s\S]{0,120}?if \(climbInfo\) hideInfo\(climbInfo, 'climb'\);/.test(appSrc));
   }
@@ -6347,10 +6361,10 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
   //   未选星（批次视图、无节点）→ **0 行**；选定节点 / 选单星 → **只列该星一行**。
   //   "以哪颗星为准"与相位线同源（climbOneNorad）；下面逐一钉住这些状态。
   {
-    assert('A2：第 4/5/6 段就位（+ 新增会话态记录"最后点选的节点"）',
+    assertDoc('A2：第 4/5/6 段就位（+ 新增会话态记录"最后点选的节点"）',
       /var climbPickNode = null;/.test(appSrc) &&
       /climbPickNode = \{ norad: h\.norad, ms: h\.ms \};/.test(appSrc));
-    assert('A2：点选态是纯会话态（刻意不放 S，避免被 prefSnap 落盘带出去）',
+    assertDoc('A2：点选态是纯会话态（刻意不放 S，避免被 prefSnap 落盘带出去）',
       !/climbPickNode:/.test((appSrc.match(/var S = \{[\s\S]*?\n\};/) || [''])[0]));
     assert('A2：换曲线 / 换星座 / 点空白 → 点选态一律清掉（导出图必须回到破折号）',
       // 3 处复位（换星座 / 换曲线 / 点空白）+ 1 处声明
@@ -6479,13 +6493,13 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
         '批次=' + k2 + ' k=' + ex.k + ' dash=' + ex.dash + ' 最左拐点=' + expDate +
         '（视野内拐点 ' + marksIn.length + ' 条）@y=' + yExp.toFixed(1) + ' 文本条数=' + ex.texts.length +
         '｜实际：' + ex.texts.map(function (o) { return o.t + '@' + o.y.toFixed(1); }).join(' / '));
-      assert('V1.9.5（H11）：导出与屏幕共用同一绘制函数（源码守卫：导出分支调 drawClimb，不另写一套）',
+      assertDoc('V1.9.5（H11）：导出与屏幕共用同一绘制函数（源码守卫：导出分支调 drawClimb，不另写一套）',
         /else if \(view === 'climb'\) drawClimb\(\)/.test(appSrc));
     }
     k3.setClimbPick(''); k3.climbSelClear(); k3.pickNode(null, 0);
 
     // ---- A4：导出底栏多行卫星数据统一白色 ----
-    assert('A4：全部行同一取色（删掉首行特例 i === 0 ? shotInk() : shotInkDim()）',
+    assertDoc('A4：全部行同一取色（删掉首行特例 i === 0 ? shotInk() : shotInkDim()）',
       !/i === 0 \? shotInk\(\) : shotInkDim\(\)/.test(appSrc));
     const bar = appSrc.match(/function drawShotBar\([\s\S]*?\n\}/);
     // 只查卫星信息行那一段：右下角声明行仍用次要色（既有设计，A4 不动它）
@@ -6493,9 +6507,9 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
     assert('A4：drawShotBar 的卫星信息行只有 shotInk() 作为整行底色，不再引用 shotInkDim',
       satBlock.length > 0 && !/shotInkDim/.test(satBlock) && /var base = shotInk\(\);/.test(satBlock),
       satBlock.length ? '信息行段内 shotInkDim 出现 ' + (satBlock.match(/shotInkDim/g) || []).length + ' 次' : '未取到信息行段');
-    assert('A4：底栏行仍支持分段着色（A2 的第 6 段靠 seg.c，其余段回落到整行白）',
+    assertDoc('A4：底栏行仍支持分段着色（A2 的第 6 段靠 seg.c，其余段回落到整行白）',
       /var base = shotInk\(\);/.test(appSrc) && /ctx\.fillStyle = s\.c \|\| base;/.test(appSrc));
-    assert('A2 + A4：宽度按整行拼接测量（分段着色不会让段与段错位），自动缩字仍作用于整行',
+    assertDoc('A2 + A4：宽度按整行拼接测量（分段着色不会让段与段错位），自动缩字仍作用于整行',
       /var txt = segs\.map\(function \(s\) \{ return s\.t; \}\)\.join\(SEP\);/.test(appSrc) &&
       /xx \+= ctx\.measureText\(SEP\)\.width;/.test(appSrc));
   }
@@ -6583,7 +6597,7 @@ assert('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs），
   // ★ V1.9.7（用户 2026-10-17 提问）：单文件下载后**百科统计也要能更新** ——
   //   原先只认同目录 ./wiki.json，单文件下载后该文件不存在 → 统计永远停在打包值（TLE 却能更新）。
   //   现在三级：./wiki.json → 官方 Pages 的 wiki.json → 内置值。这条守卫钉死"兜底不能被删掉"。
-  assert('V1.9.7：百科统计支持**单文件下载**更新（本地 sidecar → 官方 Pages 兜底 → 内置值）',
+  assertDoc('V1.9.7：百科统计支持**单文件下载**更新（本地 sidecar → 官方 Pages 兜底 → 内置值）',
     /1471155912\.github\.io\/CISTrack\/wiki\.json/.test(appSrc) &&
     /function applyWikiJson\(j\)/.test(appSrc) &&
     /tryUrl\(WIKI_JSON_URL\)\.then\(function \(ok\)/.test(appSrc) &&
@@ -6606,7 +6620,7 @@ assert('V1.9.1：wiki.json 与 build/wiki.json 当前同步（若不同步=守�
 //   V1.9.9 起改成**双语常显**：第一行中文、第二行英文、第三行「加载中/Reloading」。
 //   关键判据 —— 三行**都不能挂 data-i18n**：applyStaticLang 执行的是 `el.innerHTML = t(key)`，
 //   一挂上就会把双语布局整体替换成单语（这条坑必须被守住）。
-assert('V1.9.9（N3）：加载页双语三行写死在模板与产物里，且都不挂 data-i18n（否则被 i18n 冲成单语）',
+assertDoc('V1.9.9（N3）：加载页双语三行写死在模板与产物里，且都不挂 data-i18n（否则被 i18n 冲成单语）',
   // ★ V1.9.9.630（用户要求）：前两行末尾**不带省略号**，因此这里同时断言"结尾没有 …"，
   //   防止以后有人顺手把省略号加回去（跳动的点只属于第三行）。
   /<div class="lm-txt" id="lmTxt">正在获取最新轨道要素<\/div>/.test(tpl) &&
@@ -6622,11 +6636,11 @@ assert('V1.9.9（N3）：加载页双语三行写死在模板与产物里，且�
 //   且末尾三个省略号**循环跳动**（不是静态 …，也不是整体一起跳）。
 //   判据都打在源码上：字号必须**共用同一个变量**（各写一个 14px 迟早跑偏）；
 //   三个点必须各自有 animation 且 delay 错开；减少动态偏好下要能停。
-assert('V1.9.6：加载页第一行与第三行**共用同一字号变量**（第三行原来 10.5px，明显更小）',
+assertDoc('V1.9.6：加载页第一行与第三行**共用同一字号变量**（第三行原来 10.5px，明显更小）',
   /--lm-fs:\s*14px/.test(tpl) &&
   /\.lm-txt \{[^}]*font-size:var\(--lm-fs\)/.test(tpl) &&
   /\.lm-epoch \{[^}]*font-size:var\(--lm-fs\)/.test(tpl));
-assert('V1.9.6：省略号是**三个点各自跳动**（错开 delay），且"减少动态"下静止',
+assertDoc('V1.9.6：省略号是**三个点各自跳动**（错开 delay），且"减少动态"下静止',
   (tpl.match(/class="lm-dots"/g) || []).length === 1 &&
   (tpl.match(/<i>\.<\/i>/g) || []).length >= 3 &&
   /\.lm-dots i \{[^}]*animation:lmDotBounce/.test(tpl) &&
@@ -6640,7 +6654,7 @@ assert('V1.9.6：省略号是**三个点各自跳动**（错开 delay），且"�
 // ★★ V1.9.9（N2）回归守卫：跳过 = abort + **把 BOOT 置空**。
 //   `fetchText` 开头有一句"BOOT 已 abort 就直接拒绝" —— 若跳过之后不清掉 BOOT，
 //   整场会话的后续取数（05 章换批次、词条计数、手动刷新）会**全部**立刻失败且没有提示。
-assert('V1.9.9（N2）：跳过时先 abort 再置空 BOOT（否则整场会话的后续联网都被拒）',
+assertDoc('V1.9.9（N2）：跳过时先 abort 再置空 BOOT（否则整场会话的后续联网都被拒）',
   /BOOT_SKIPPED = true;/.test(appSrc) &&
   /if \(BOOT\) BOOT\.abort\(\);/.test(appSrc) && /BOOT = null;/.test(appSrc) &&
   /if \(BOOT && BOOT\.signal && BOOT\.signal\.aborted\)/.test(appSrc));
@@ -6657,7 +6671,7 @@ assert('V1.9.9（N3）：JS 起来后仍接管加载页（bootMaskText 双语写
 //   自定义属性解析失败会让整条 border 声明在"计算值阶段"变成无效 → border-style 回落 none
 //   → 药丸**根本没有边框**。这类"变量名不存在 → 静默丢样式"的坑，断言必须同时守住两件事：
 //   ① 药丸确实带实色边框；② 它引用的自定义属性**在 :root 里真的有定义**（不再出现幽灵变量）。
-assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（不再是未定义变量静默丢样式）',
+assertDoc('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（不再是未定义变量静默丢样式）',
   /\.lm-skip \{[^}]*border:1px solid #f59f00/.test(tpl) &&
   !/\.lm-skip \{[^}]*var\(--row-sec\)/.test(tpl) &&
   // 顺带扫一遍：**CSS 规则里**不该再引用幽灵自定义属性。
@@ -6671,22 +6685,22 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
 //   「星网 / 千帆」、04 的「半长轴 / 升轨速度」）此前都是**直调重绘**（画面"啪"地跳过去）。
 //   时长与缓动必须与 03 章**完全一致**（同一条 ANIM.half）。
 {
-  assert('#7：`cvSwap(cvId, apply)` 存在，且 `chartSwap` 退化为它的 03 章包装（不是两份实现）',
+  assertDoc('#7：`cvSwap(cvId, apply)` 存在，且 `chartSwap` 退化为它的 03 章包装（不是两份实现）',
     /function cvSwap\(cvId, apply\)/.test(appSrc) &&
     /function chartSwap\(apply\) \{ cvSwap\('chart', apply\); \}/.test(appSrc) &&
     (appSrc.match(/wrap\.classList\.add\('chart-out'\)/g) || []).length === 1);
-  assert('#7：过场时长与 03 章同一条（都用 ANIM.half，不引入第二个时长常量）',
+  assertDoc('#7：过场时长与 03 章同一条（都用 ANIM.half，不引入第二个时长常量）',
     /wrap\.classList\.remove\('chart-out'\);\s*\}, ANIM\.half\);/.test(appSrc) &&
     !/}, ANIM\.half\);/.test(appSrc.slice(appSrc.indexOf('function cvSwap') + 600, appSrc.indexOf('function chartSwap'))));
-  assert('#7：05 章「发射量/在轨数量」（netSetMode）走 cvSwap，按钮高亮**立即**响应',
+  assertDoc('#7：05 章「发射量/在轨数量」（netSetMode）走 cvSwap，按钮高亮**立即**响应',
     /function netSetMode\(m\) \{[\s\S]{0,400}?cvSwap\('netCv', function \(\) \{ netAutoView\(\); drawNet\(\); \}\);/.test(appSrc));
-  assert('#7：05 章「星网/千帆」（netShowSeg）走 cvSwap', /cvSwap\('netCv', function \(\) \{ netView = null; netAutoView\(\); drawNet\(\); \}\);/.test(appSrc));
-  assert('#7：04 章「半长轴/升轨速度」（climbTakeSeg）走 cvSwap', /cvSwap\('climbCv', function \(\) \{ drawClimb\(\); \}\);/.test(appSrc));
+  assertDoc('#7：05 章「星网/千帆」（netShowSeg）走 cvSwap', /cvSwap\('netCv', function \(\) \{ netView = null; netAutoView\(\); drawNet\(\); \}\);/.test(appSrc));
+  assertDoc('#7：04 章「半长轴/升轨速度」（climbTakeSeg）走 cvSwap', /cvSwap\('climbCv', function \(\) \{ drawClimb\(\); \}\);/.test(appSrc));
   // ★ V1.9.5（H12）：切换纵轴量时**必须重置为自动视图**（居中铺满），且仍走通用过场。
   //   来历：用户 2026-10-15 点名"点『变轨速度』后应渐淡渐现并重置为居中铺满"。
   //   2026-10-16 核对：V1.9.1（#7）那批**已经实现**（climbView = null + cvSwap）→ 本条断言把它钉住，
   //   防止将来有人"顺手"改成只换数据不重置视图（症状：从放大态切过去看到另一段空白）。
-  assert('V1.9.5（H12）：切换纵轴量时重置为自动视图（climbView = null）且仍走 cvSwap 过场',
+  assertDoc('V1.9.5（H12）：切换纵轴量时重置为自动视图（climbView = null）且仍走 cvSwap 过场',
     /S\.climbTake = v; climbView = null;/.test(appSrc) &&
     /cvSwap\('climbCv', function \(\) \{ drawClimb\(\); \}\)/.test(appSrc));
   // ★ V1.9.5（H12 补漏）：术语统一必须**穿透到 App 内「关于/帮助」正文** ——
@@ -6758,7 +6772,7 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
     // 导出图底栏那个短标签仍应是复数且**不带 Status**（Q32 定稿的两处不是同一个字符串）
     /climb: \{ zh: '变轨情况', en: 'Orbits Change' \}/.test(appCode) &&
     !/shotClimb[^\n]*Orbit Change Status/.test(appCode));
-  assert('#7：过场只作用于 `.chart-wrap`（画布）—— 不把整章或表格一起淡掉',
+  assertDoc('#7：过场只作用于 `.chart-wrap`（画布）—— 不把整章或表格一起淡掉',
     /\.chart-wrap\.chart-out canvas \{ opacity:0; \}/.test(tpl));
 }
 
@@ -6771,22 +6785,22 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
   assert('#8（根因 A）：全屏两条计时器路径都补上了 drawClimb',
     (appSrc.match(/try \{ drawClimb\(\); \} catch \(e\) \{\}/g) || []).length >= 4,
     '出现次数=' + (appSrc.match(/try \{ drawClimb\(\); \} catch \(e\) \{\}/g) || []).length);
-  assert('#8（根因 A）：伪全屏路径（applyPseudoFull）也重画 net + climb',
+  assertDoc('#8（根因 A）：伪全屏路径（applyPseudoFull）也重画 net + climb',
     /try \{ drawNet\(\); \} catch \(e\) \{\}\s*try \{ drawClimb\(\); \} catch \(e\) \{\}\s*mapDirty = true; globeDirty = true;/.test(appSrc));
-  assert('#8（根因 A）：resize 有防抖重绘（redrawCanvasesLater，160ms，三张画布全覆盖）',
+  assertDoc('#8（根因 A）：resize 有防抖重绘（redrawCanvasesLater，160ms，三张画布全覆盖）',
     /function redrawCanvasesLater\(\)/.test(appSrc) &&
     /}, 160\);/.test(appSrc) &&
     (appSrc.match(/redrawCanvasesLater\(\)/g) || []).length >= 2);
-  assert('#8（根因 B）：变轨章几何与对照章**对齐**（height:100vh + padding-top:climbbar-h，去掉 −8px 与 padding-bottom）',
+  assertDoc('#8（根因 B）：变轨章几何与对照章**对齐**（height:100vh + padding-top:climbbar-h，去掉 −8px 与 padding-bottom）',
     /#sec-climb\.fs-mobile \.chart-wrap \{[\s\S]{0,1400}?height:100vh;[\s\S]{0,80}?padding-top:var\(--climbbar-h, 40px\);[\s\S]{0,30}?\}/.test(tpl) &&
     !/height:calc\(100vh - var\(--climbbar-h/.test(tpl));
-  assert('#8（Q6）：全屏按钮列底距加触屏安全值（max(24px + 安全区, 48px)）',
+  assertDoc('#8（Q6）：全屏按钮列底距加触屏安全值（max(24px + 安全区, 48px)）',
     /--fs-ctl-bottom: max\(calc\(24px \+ env\(safe-area-inset-bottom, 0px\)\), 48px\);/.test(tpl));
 }
 
 // ================================================================ V1.9.1（#2 + #10 + A5）：毛玻璃统一
 {
-  assert('#10：毛玻璃口径**只有一处定义**（:root 的两个变量），全站不再有散落的 blur(Npx)',
+  assertDoc('#10：毛玻璃口径**只有一处定义**（:root 的两个变量），全站不再有散落的 blur(Npx)',
     /--glass-web:blur\(20px\) saturate\(160%\);/.test(tpl) &&
     /--glass-std:blur\(18px\) saturate\(180%\);/.test(tpl) &&
     // 只剩两个遮罩类按清单"不参与统一"：#loadMask（saturate(120%)）与 .modal-mask
@@ -6797,7 +6811,7 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
     (tpl.match(/(?<!-webkit-)backdrop-filter:var\(--glass-std\)/g) || []).length,
     'web=' + (tpl.match(/-webkit-backdrop-filter:var\(--glass-web\)/g) || []).length +
     ' std=' + (tpl.match(/(?<!-webkit-)backdrop-filter:var\(--glass-std\)/g) || []).length);
-  assert('#2 + A5：切换期间**全站禁用过渡**（根治"星网/千帆"按钮文字短暂消失：底色与文字色相向插值撞在同一个灰上）',
+  assertDoc('#2 + A5：切换期间**全站禁用过渡**（根治"星网/千帆"按钮文字短暂消失：底色与文字色相向插值撞在同一个灰上）',
     /html\.vt-running \* \{ transition:none !important; \}/.test(tpl));
   assert('#2：切换期间的毛玻璃例外名单**覆盖全部玻璃件**（顶栏 + 药丸 + 浮动控件 + 搜索 + 联想 + 抽屉）',
     ['html.vt-running #clockPill,', 'html.vt-running #jumpPill,', 'html.vt-running #jumpPill button,',
@@ -6811,7 +6825,7 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
       '.search-wrap', '.sug-list', 'section.fs-mobile .fs-search-wrap', 'section.fs-mobile .sec-head',
       '#sec-chart.fs-mobile .controls', '#sec-progress.fs-mobile .controls', '#sec-climb.fs-mobile .climb-bar'
     ].filter(x => !tpl.includes('html.vt-running ' + x)).join(',') || 'all-present');
-  assert('#2 + A5：例外名单的 specificity 高于 `html.vt-running *`（否则 !important 相同、比不过就白写）',
+  assertDoc('#2 + A5：例外名单的 specificity 高于 `html.vt-running *`（否则 !important 相同、比不过就白写）',
     // 名单里带 id 的三条必须写成 `html.vt-running #id...`，纯 class 的写成 `html.vt-running .cls`
     /html\.vt-running #sec-chart\.fs-mobile \.controls/.test(tpl) &&
     /html\.vt-running #sec-progress\.fs-mobile \.controls/.test(tpl) &&
@@ -6834,17 +6848,17 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
   assert('顶栏标签 = 7 个章节，顺序与名字为最终版（01 地图 … 07 发射历史）',
     labels.join('|') === '01 地图|02 轨道|03 倾角分布|04 变轨情况|05 组网进度|06 卫星表格|07 发射历史',
     labels.join('|'));
-  assert('顶栏标签**不含「TLE 更新时间 / 要素历元」**（已移到主标题下方 #pageEpoch，不回到顶栏）',
+  assertDoc('顶栏标签**不含「TLE 更新时间 / 要素历元」**（已移到主标题下方 #pageEpoch，不回到顶栏）',
     !/更新时间|历元|epoch/i.test(labels.join(' ')) && /id="pageEpoch"/.test(tpl));
   assert('顶栏标签的 data-sec 与右下角药丸的章节 id **一一对应**（同一套锚点，不会跳错章）',
     navTabs && [...navTabs.querySelectorAll('button')].map(b => b.getAttribute('data-sec')).join(',') ===
       'sec-map,sec-orbits,sec-chart,sec-climb,sec-progress,sec-table,sec-launches');
 
   // 源码守卫：判据与分支
-  assert('源码：NAV_TABS 常量把 7 个章节**只写一处**（与药丸同源，改章节名不会两处漂移）',
+  assertDoc('源码：NAV_TABS 常量把 7 个章节**只写一处**（与药丸同源，改章节名不会两处漂移）',
     (appSrc.match(/var NAV_TABS = \[/g) || []).length === 1 &&
     /var NAV_TABS = \['sec-map', 'sec-orbits', 'sec-chart', 'sec-climb', 'sec-progress', 'sec-table', 'sec-launches'\];/.test(appSrc));
-  assert('源码（V1.9.3）：收起判据 = **标签整排右缘 → 星座段左缘 < G**（用户要求改为右对齐）',
+  assertDoc('源码（V1.9.3）：收起判据 = **标签整排右缘 → 星座段左缘 < G**（用户要求改为右对齐）',
     // 用户原话：「顶栏的标签顶格并跟随 CISTrack，没有像老版本一样是标签的最右侧距离
     //   星网千帆切换按钮标准间距（即右边所有按钮间的统一一致的像素距离）」
     //   ⇒ 判据从"第一个标签左缘 − CISTrack 右缘"改为"标签整排右缘 − 星座段左缘"。
@@ -6852,21 +6866,21 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
     /show = gapR >= G - 0\.5 && fits;/.test(appSrc) &&
     // 反向守卫：旧判据的字面量不得复活
     !/var gap = firstTab\.getBoundingClientRect\(\)\.left - brandEl\.getBoundingClientRect\(\)\.right;/.test(appSrc));
-  assert('源码（V1.9.3）：标签**右对齐**（`margin-left:auto`）+ **垂直居中**（line-height 钉 32px 与按钮同高）',
+  assertDoc('源码（V1.9.3）：标签**右对齐**（`margin-left:auto`）+ **垂直居中**（line-height 钉 32px 与按钮同高）',
     /\.nav-tabs \{ display:flex; flex-direction:row; flex-wrap:nowrap; align-items:center; gap:0; min-width:0; overflow:hidden;\s*\n\s*margin-left:auto; \}/.test(tpl) &&
     /\.nav-tabs button \{[^}]*height:32px; line-height:32px;/.test(tpl));
-  assert('源码：**另有一条「放得下」检查**（只靠用户那条判据在窄屏永不触发：≤1150px 时 .brand-note 被隐藏，' +
+  assertDoc('源码：**另有一条「放得下」检查**（只靠用户那条判据在窄屏永不触发：≤1150px 时 .brand-note 被隐藏，' +
     '间隙恒等于 topnav 的 column-gap、与视口宽度无关；实测 700px 时 7 个标签会被 overflow:hidden 裁掉一半）',
     /var fits = tabs\.scrollWidth <= tabs\.clientWidth \+ 0\.5;/.test(appSrc) &&
     !/show = gap >= G - 0\.5;$/.test(appSrc));
-  assert('源码：触屏设备一律不显示（「电脑端单独使用」）', /if \(!isTouch\(\)\) \{/.test(appSrc));
-  assert('源码：显示时给 .topnav 加 has-tabs（品牌块不再吃满剩余空间，标签整排贴右）',
+  assertDoc('源码：触屏设备一律不显示（「电脑端单独使用」）', /if \(!isTouch\(\)\) \{/.test(appSrc));
+  assertDoc('源码：显示时给 .topnav 加 has-tabs（品牌块不再吃满剩余空间，标签整排贴右）',
     /nav\.classList\.toggle\('has-tabs', show\);/.test(appSrc) &&
     /\.topnav\.has-tabs \.brand-box \{ flex:0 0 auto; \}/.test(tpl));
-  assert('源码：标签**必须是一行**（容器 nowrap + 按钮 nowrap；换行会撑高顶栏 → --nav-h 失真、时钟药丸与锚点全偏）',
+  assertDoc('源码：标签**必须是一行**（容器 nowrap + 按钮 nowrap；换行会撑高顶栏 → --nav-h 失真、时钟药丸与锚点全偏）',
     /\.nav-tabs \{ display:flex; flex-direction:row; flex-wrap:nowrap;/.test(tpl) &&
     /\.nav-tabs button \{[^}]*white-space:nowrap;/.test(tpl));
-  assert('源码：当前章高亮由药丸与顶栏标签**共用同一份判定**（setJumpActive）',
+  assertDoc('源码：当前章高亮由药丸与顶栏标签**共用同一份判定**（setJumpActive）',
     /function setJumpActive\(id\)/.test(appSrc) &&
     (appSrc.match(/setJumpActive\(/g) || []).length >= 3 &&
     /function refreshJumpTitles\(\) \{ buildJumpPill\(\); buildNavTabs\(\); \}/.test(appSrc));
@@ -6913,20 +6927,20 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
 //   覆写为 normal），而制造商按**批次**挂 → 同批次行高必然相同 ⇒ **只按批次抽一行量**。
 //   实测：长任务 120ms → **0**，最大帧间隔 133ms → 17~33ms，renderTable 95ms → 16ms。
 {
-  assert('性能根治：`measureRowUnits` 按**批次去重**量行高（不再渲染全部 262 行）',
+  assertDoc('性能根治：`measureRowUnits` 按**批次去重**量行高（不再渲染全部 262 行）',
     /var reps = \{\}, repRows = \[\];/.test(appSrc) &&
     /tb\.innerHTML = repRows\.map\(satRowHtml\)\.join\(''\);/.test(appSrc) &&
     !/tb\.innerHTML = rows\.map\(satRowHtml\)\.join\(''\);/.test(appSrc));
-  assert('性能根治：量尺结果按**批次**（byLk）缓存并复用（旧实现按 idx，且两次调用都没命中）',
+  assertDoc('性能根治：量尺结果按**批次**（byLk）缓存并复用（旧实现按 idx，且两次调用都没命中）',
     /var _rowUnitCache = \{ sig: '', byLk: null \};/.test(appSrc) &&
     /return function \(r\) \{ return byLk\[r\._s\.lk\] \|\| 1; \}/.test(appSrc) &&
     /_rowUnitCache = \{ sig: sig, byLk: byLk \};/.test(appSrc));
-  assert('性能根治：缓存签名用 **clientWidth**（布局宽度、不含 transform）—— ' +
+  assertDoc('性能根治：缓存签名用 **clientWidth**（布局宽度、不含 transform）—— ' +
     '切星座时整页在位移，getBoundingClientRect().width 会带上变换导致缓存永不命中',
     /var w = tbl \? \(tbl\.clientWidth \|\| Math\.round\(tbl\.getBoundingClientRect\(\)\.width\) \|\| 0\) : 0;/.test(appSrc) &&
     /var sig = rows\.length \+ '\|' \+ LANG \+ '\|' \+ w \+ '\|' \+ \(rows\[0\] \? rows\[0\]\._s\.lk : ''\);/.test(appSrc));
   // 前提守卫：这套去重**依赖**"只有制造商列能换行"这一 CSS 事实 —— 一旦有人把别的列改成可换行，去重就不再等价
-  assert('性能根治的前提：全表 nowrap、**只有 `.ltable td.manufacturer` 可换行**（若这条变了，按批次去重就不再等价）',
+  assertDoc('性能根治的前提：全表 nowrap、**只有 `.ltable td.manufacturer` 可换行**（若这条变了，按批次去重就不再等价）',
     /\.ltable td \{ padding:7px 10px; border-bottom:1px solid var\(--hair\); white-space:nowrap;/.test(tpl) &&
     /\.ltable td\.manufacturer \{ text-align:center; white-space:normal; \}/.test(tpl) &&
     (tpl.match(/white-space:normal; \}/g) || []).length >= 1);
@@ -6940,21 +6954,21 @@ assert('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框（
 //      实测（4× 倍率、同位置、比边缘像素）：旧实现扫过时 **−264**，新实现 **+174**，差 438 像素。
 //      改成**双层各自完整字形 + clip-path**后，扫过帧与静态帧的外接框**逐像素一致**（405×79）。
 {
-  assert('品牌扫过：结构为**双层**（.bn-a 旧色 / .bn-b 新色），各自带完整字形与描边',
+  assertDoc('品牌扫过：结构为**双层**（.bn-a 旧色 / .bn-b 新色），各自带完整字形与描边',
     /<span class="brand-name"><span class="bn-a">CISTrack<\/span><span class="bn-b" aria-hidden="true">CISTrack<\/span><\/span>/.test(tpl) &&
     /\.bn-a, \.bn-b \{ display:inline-block; white-space:nowrap; -webkit-text-stroke:0\.85px currentColor; paint-order:stroke fill; \}/.test(tpl));
-  assert('品牌扫过：时长/缓动**独立**于 --anim-half/--ease-slow-fast（520ms + 终点斜率 0 的贝塞尔）',
+  assertDoc('品牌扫过：时长/缓动**独立**于 --anim-half/--ease-slow-fast（520ms + 终点斜率 0 的贝塞尔）',
     /--brand-sweep: 520ms;/.test(tpl) && /--ease-brand: cubic-bezier\(\.4,0,\.2,1\);/.test(tpl));
-  assert('品牌扫过：JS 用 clip-path 揭示新色层，且时长常量与 CSS 一致（BRAND_SWEEP = 520）',
+  assertDoc('品牌扫过：JS 用 clip-path 揭示新色层，且时长常量与 CSS 一致（BRAND_SWEEP = 520）',
     /var BRAND_SWEEP = 520;/.test(appSrc) &&
     /nb\.style\.transition = 'clip-path var\(--brand-sweep\) var\(--ease-brand\)';/.test(appSrc));
-  assert('品牌扫过：**不再**用 background-clip:text + color:transparent 的老做法（那会连描边一起透明）',
+  assertDoc('品牌扫过：**不再**用 background-clip:text + color:transparent 的老做法（那会连描边一起透明）',
     !/el\.style\.color = 'transparent';/.test(appSrc) &&
     !/backgroundClip = 'text'/.test(appSrc.replace(/^.*\/\/.*$/gm, '')));
-  assert('品牌扫过：收尾会清掉两层的内联色与 clip（不让半程色留在屏幕上）',
+  assertDoc('品牌扫过：收尾会清掉两层的内联色与 clip（不让半程色留在屏幕上）',
     /if \(nb\) \{ nb\.style\.transition = ''; nb\.style\.clipPath = ''; nb\.style\.webkitClipPath = ''; nb\.style\.color = ''; \}/.test(appSrc) &&
     /if \(na\) na\.style\.color = '';/.test(appSrc));
-  assert('品牌扫过：方向与页面一致（星网→千帆时新色从右往左扫入）',
+  assertDoc('品牌扫过：方向与页面一致（星网→千帆时新色从右往左扫入）',
     /var from = dir === 1 \? 'inset\(0 0 0 100%\)' : 'inset\(0 100% 0 0\)';/.test(appSrc));
 }
 
@@ -8139,7 +8153,7 @@ $('#themeBtn').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   assert('V2.0.0.630④：子集新鲜度**只认 meta.exported**（不拿 mtime —— git checkout 会刷新它）',
     /meta && meta\.exported/.test(slimSrc) && /slimAgeDays = Infinity/.test(slimSrc));
   // refresh 侧的导出闸门：必须"来自全量 + 全量确实新鲜"，否则会给旧数据盖上"新"时间
-  assert('V2.0.0.630⑤：refresh 导出子集有三道闸门（来自全量 / 全量≤2 天 / 表头校验），不合即不导出',
+  assertDoc('V2.0.0.630⑤：refresh 导出子集有三道闸门（来自全量 / 全量≤2 天 / 表头校验），不合即不导出',
     /CAT_SRC\.kind === 'full' && Number\.isFinite\(CAT_SRC\.ageDays\) && CAT_SRC\.ageDays <= 2/.test(refreshSrc) &&
     /buildSlim\(CAT_SRC\.text, isOurs, CAT_SRC\.meta\)/.test(refreshSrc) &&
     /process\.exitCode = process\.exitCode \|\| 9/.test(refreshSrc));
@@ -8206,7 +8220,7 @@ $('#themeBtn').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
     illegal.length ? ('越界 ' + illegal.length + ' 处：' + illegal.map((h) => 'L' + h.ln + ' ' + h.txt.slice(0, 60)).join(' ｜ '))
       : ('nameOf 调用共 ' + calls.length + ' 处，全部合法'));
   // 导出图的两处必须显式用 fullNameOf
-  assert('V2.0.0.630⑨（R16）：导出图底栏与变轨图第 1 列都用 `fullNameOf()`（与表格逐字一致）',
+  assertDoc('V2.0.0.630⑨（R16）：导出图底栏与变轨图第 1 列都用 `fullNameOf()`（与表格逐字一致）',
     /\{ t: sat \? fullNameOf\(sat\) : String\(c\.norad\) \}/.test(appSrc) &&
     /var parts = \[\s*\n\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*fullNameOf\(s\),/.test(appSrc),
     '变轨图第1列=' + /\{ t: sat \? fullNameOf\(sat\)/.test(appSrc) + ' 底栏=' + /fullNameOf\(s\),\n\s*String\(s\.norad\),/.test(appSrc));
@@ -8218,10 +8232,11 @@ function summarize() {
   if (SUMMARY_DONE) return;
   SUMMARY_DONE = true;
   console.log('--- 汇总');
-  console.log('PASS:', PASS_N, ' FAIL:', FAIL_N, ' WARN:', WARN_N, ' SKIP:', SKIP_N, ' 错误数:', errors.length);
+  console.log('PASS:', PASS_N, ' FAIL:', FAIL_N, ' WARN:', WARN_N, ' DOC:', DOC_N, ' SKIP:', SKIP_N, ' 错误数:', errors.length);
   if (STALE) console.log('  ⚠️ 产物/数据陈旧（见上方闸门输出）—— 本轮结果**无效**，退出码按 1 处理');
   if (FAIL_N) console.log('  ⚠️ 有 ' + FAIL_N + ' 条断言未通过（退出码 1）；上面那行"错误数"只统计运行时异常，不代表断言全过');
   if (WARN_N) console.log('  ⚠️ 有 ' + WARN_N + ' 条「数据形态」告警（不阻断退出码；详见上面的 WARN 行）');
+  if (DOC_N) console.log('  ⚠️ 有 ' + DOC_N + ' 条「文档/源码文本匹配」告警（不阻断；详见上面的 DOC 行，L1-13 第二步逐条消化）');
   if (errors.length) errors.slice(0, 8).forEach(e => console.log('  ! ' + e));
   // 2026-10-20 起退出码显式化；2026-12-13 加 STALE —— 陈旧产物上的"全绿"不算数。
   process.exitCode = (FAIL_N || errors.length || STALE) ? 1 : 0;

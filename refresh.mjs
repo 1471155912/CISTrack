@@ -698,7 +698,15 @@ for (const key of ['gw', 'qf']) {
   const from = { group: 0, name: 0, catnr: 0, alt: 0 };
 
   // S1 分组（V1.9.5·H42：格式走 GP_FORMAT，默认 OMM JSON）
-  let r = await get(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${GROUPS[key]}&FORMAT=${GP_FORMAT}`);
+  // ★ 2026-12-14（外部调研 9）：固定端点与 satcat 同等待遇 —— 3 次尝试。
+  //   失败代价是整轮降级/失败，多给两次机会成本低、收益实（宿主抖动几十毫秒就恢复）。
+  let r = null;
+  for (let s1try = 1; s1try <= 3; s1try++) {
+    r = await get(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${GROUPS[key]}&FORMAT=${GP_FORMAT}`);
+    if (r.ok) break;
+    console.log('  S1 GROUP 第 ' + s1try + ' 次尝试失败（status ' + r.status + '）' + (s1try < 3 ? '，3s 后重试' : '，放弃（进入结果导向判定）'));
+    if (s1try < 3) await sleep(3000);
+  }
   if (r.ok) from.group = parseGPGuarded(r.text, merged, 'S1 GROUP');
   else console.log('  S1 GROUP 失败（status ' + r.status + '）' +
     (r.err ? '，原因：' + r.err : '') +
@@ -882,22 +890,72 @@ for (const key of ['gw', 'qf']) {
   // ★ V1.9.9.630：与 `ommErr` 分开 —— 「上游查无此星」不是故障（见下方记账处的长注释）
   let ommMissing = 0; const ommMissMsg = [];
   const OMM_CAP = 400;                                   // 上限（正常规模 ~55；留足余量并防失控）
-  for (const o of ommTodo.slice(0, OMM_CAP)) {
+  // ★★ 2026-12-14（外部调研 12）：**S5 改批量请求** —— `CATNR=a,b,c`（每批 ≤50）。
+  //   之前是逐颗一个请求：OMM_CAP=400 时最坏 400 次请求（实测一轮 109 次），
+  //   上游一旦限流/降级，"逐颗重试"会放大成几十个 5xx（正是 12-11 20:23 那轮红的来源）。
+  //   批量后每轮 1~8 个请求；**批量失败 → 回退旧逐颗路径**（保留全部原逻辑，行为不回退）。
+  //   解析：FORMAT=json 对逗号列表返回**数组**，按 NORAD_CAT_ID 建索引后逐颗走原有判定。
+  const ommList = ommTodo.slice(0, OMM_CAP);
+  const OMM_BATCH = 50;
+  const ommBatches = [];
+  for (let i = 0; i < ommList.length; i += OMM_BATCH) ommBatches.push(ommList.slice(i, i + OMM_BATCH));
+  for (const ommBatch of ommBatches) {
     if (budgetOut()) break;                   // ★ V1.9.9.630：预算耗尽 → 优雅停（S5 是最长的一段）
-    // ★ 2026-10-20（故障 C 配套，用户要求"信息要全"）：S5 的点名补拉**加一次尝试**。
-    //   实测依据（run 39437803662）：45 个补拉里 2 个撞 500（100794/100974），
-    //   而默认只试 2 次、间隔 800ms —— 上游瞬时 5xx 往往几百毫秒就恢复，
-    //   多给一次机会能实打实把这 2 颗的历元刷到最新（而不是沿用上一轮）。
-    //   只对**这一处**加，不全局调高：S5 是唯一"逐颗批量"的通道（一轮几十个），
-    //   失败代价是"该颗历元陈旧"；而 GROUP= 是单次固定请求，加次数意义不大。
-    r = await get(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${o.norad}&FORMAT=json`, 3);
-    if (!r.ok) {
-      ommErr++;
-      if (ommErrMsg.length < 3) ommErrMsg.push(o.norad + ': HTTP ' + r.status + (r.err ? ' ' + r.err : ''));
-    } else {
+    // ★ 2026-10-20（故障 C 配套，用户要求"信息要全"）：点名补拉带 3 次尝试（保留原口径）。
+    const ids = ommBatch.map(o => o.norad).join(',');
+    r = await get(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${ids}&FORMAT=json`, 3);
+    let batchArr = null;
+    if (r.ok) {
       try {
-        const arr = JSON.parse(r.text);
-        const om = Array.isArray(arr) ? arr[0] : arr;
+        batchArr = JSON.parse(r.text);
+        if (!Array.isArray(batchArr)) batchArr = [batchArr];
+      } catch (e) { batchArr = null; }
+    }
+    if (!r.ok) {
+      // ★ 网络层失败 → **不回退**：get 已重试 3 次，且失败会触发主机熔断（本进程内短路），
+      //   此时回退的每颗请求都会立即 status 0（本轮实测：37 次无效请求、日志刷屏）。
+      //   整批记"真失败"即可 —— 结果导向判定会看数据是否仍完整。
+      ommErr += ommBatch.length;
+      if (ommErrMsg.length < 3) ommErrMsg.push('批 ' + ommBatch[0].norad + ' 等 ' + ommBatch.length +
+        ' 颗: HTTP ' + r.status + (r.err ? ' ' + r.err : '') + '（整批，未回退：主机熔断中）');
+      continue;
+    }
+    if (batchArr === null) {
+      // ★ 响应不是合法 JSON（HTTP 200 但内容异常）→ 回退逐颗（单颗可能成功）
+      for (const o of ommBatch) {
+        if (budgetOut()) break;
+        r = await get(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${o.norad}&FORMAT=json`, 3);
+        if (!r.ok) {
+          ommErr++;
+          if (ommErrMsg.length < 3) ommErrMsg.push(o.norad + ': HTTP ' + r.status + (r.err ? ' ' + r.err : ''));
+        } else {
+          let single = null;
+          try {
+            const arr = JSON.parse(r.text);
+            single = Array.isArray(arr) ? arr[0] : arr;
+          } catch (e) { single = null; }
+          if (!single || single.MEAN_MOTION === undefined) {
+            ommMissing++;
+            if (ommMissMsg.length < 3) ommMissMsg.push(o.norad + '（上游无此星 / 已再入？）');
+          } else {
+            const om = single;
+            const ph = PH(o.norad);
+            const t = fromCelesTrakOmm(om);
+            const [l1s, l2s] = tleFromOmm(t, ph);
+            merged.set(Number(ph), { name: o.name, l1: l1s, l2: l2s,
+              epoch: t.EPOCH_Y2 * 1000 + t.EPOCH_DOY, cospar: cosparField(om.OBJECT_ID || o.cospar).trim() });
+            if (String(o.norad).length > 5) OMM_IDS[ph] = o.norad;
+            from.omm = (from.omm || 0) + 1;
+          }
+        }
+      }
+      continue;
+    }
+    // ★ 批量成功：按 NORAD_CAT_ID 建索引，再逐颗走**原有判定**（查无/成功/真失败三分）
+    const byId = {};
+    batchArr.forEach(om => { if (om && om.NORAD_CAT_ID != null) byId[String(om.NORAD_CAT_ID)] = om; });
+    for (const o of ommBatch) {
+      const om = byId[String(o.norad)];
         // ★★ V1.9.9.630（对抗性测试配套）：把**「查无此星」与「真失败」分开记账**。
         //   病根：旧版只有一个 `ommErr` 计数器，两种情况都 +1、都打印成"失败"，
         //   于是排查时会看到"失败 2 颗"却分不清是**网络/上游出问题**（该重试、该告警）
@@ -905,39 +963,42 @@ for (const key of ['gw', 'qf']) {
         //   实测依据：CelesTrak 对不存在的 CATNR 返回 `[]` 或 `[{}]`（HTTP 200），
         //   旧版落到 `else` 分支记成 "响应无 MEAN_MOTION"，与真的 5xx 混在同一条日志里。
         //   现在：空响应 → ommMissing（只报数，不告警网络）；解析/校验抛错 → ommErr（真失败）。
-        if (!om || om.MEAN_MOTION === undefined) {
-          ommMissing++;
-          if (ommMissMsg.length < 3) ommMissMsg.push(o.norad + '（上游无此星 / 已再入？）');
-        } else {
-          const ph = PH(o.norad);
-          const t = fromCelesTrakOmm(om);
-          const [l1s, l2s] = tleFromOmm(t, ph);
-          // 直接按占位号塞进 merged（名称沿用目录里的写法，便于下面的 MATCH 过滤）
-          // ★ V1.9.1（1.4）修的 bug：`cospar` 必须用 **cosparField 归一化后的 6 列形式**。
-          //   旧写法存的是 OMM 的原始 `OBJECT_ID`（**9 字符** `"2026-158A"`），
-          //   而下游（最终过滤、批次归属）一律按 `slice(0,5)` 取批次 key →
-          //   对 "2026-158A" 得到 `"2026-"` → **白名单批次匹配必然失败**，
-          //   于是"S5 明明取到了、却在最后一步被丢掉"（离线测试实测：CX-26 与 DTC-01 就这么丢的）。
-          //   归一化后与 parseTLE 的 `l1.slice(9,17).trim()` 完全同构，merged 里只有一种格式。
-          merged.set(Number(ph), { name: o.name, l1: l1s, l2: l2s,
-            epoch: t.EPOCH_Y2 * 1000 + t.EPOCH_DOY, cospar: cosparField(om.OBJECT_ID || o.cospar).trim() });
-          // ★ V1.9.1（1.4）：只在"**占位号 ≠ 真号**"时才记映射。
-          //   映射表（data/omm_norad.json）的**语义就是"占位号 → 真号"**，供前端把
-          //   写进 TLE 的占位号还原成真号。而 S5 既是 6 位号的唯一通路、又是全量的兜底通路，
-          //   对 ≤5 位号的对象 ph === 真号（无占位），记进去就是 `44785 → 44785` 这种**自映射**：
-          //   语义上无意义、还会让"映射条数"这类统计失真（端到端断言正是这样抓到的）。
-          //   判据直接用「真号位数 > 5」（= 需要占位号的那种），比比较字符串更直白。
-          if (String(o.norad).length > 5) OMM_IDS[ph] = o.norad;
-          from.omm = (from.omm || 0) + 1;
-        }
-      } catch (e) {
-        // ★ V1.9.9.630：`tleFromOmm` 现在会为**坏历元**抛错（以前会产出一条 70 列的 L1）。
-        //   这里必须仍然把它算作"真失败"并记账 —— 否则那颗星会**静默缺失**，
-        //   而"缺失"在页面上表现为"少一颗星"，比报警难查得多。
-        ommErr++;
-        if (ommErrMsg.length < 3) ommErrMsg.push(o.norad + ': ' + ((e && e.message) || '转换/解析失败'));
-      }
-    }
+        try {
+          if (!om || om.MEAN_MOTION === undefined) {
+            ommMissing++;
+            if (ommMissMsg.length < 3) ommMissMsg.push(o.norad + '（上游无此星 / 已再入？）');
+          } else {
+            const ph = PH(o.norad);
+            const t = fromCelesTrakOmm(om);
+            const [l1s, l2s] = tleFromOmm(t, ph);
+            // 直接按占位号塞进 merged（名称沿用目录里的写法，便于下面的 MATCH 过滤）
+            // ★ V1.9.1（1.4）修的 bug：`cospar` 必须用 **cosparField 归一化后的 6 列形式**。
+            //   旧写法存的是 OMM 的原始 `OBJECT_ID`（**9 字符** `"2026-158A"`），
+            //   而下游（最终过滤、批次归属）一律按 `slice(0,5)` 取批次 key →
+            //   对 "2026-158A" 得到 `"2026-"` → **白名单批次匹配必然失败**，
+            //   于是"S5 明明取到了、却在最后一步被丢掉"（离线测试实测：CX-26 与 DTC-01 就这么丢的）。
+            //   归一化后与 parseTLE 的 `l1.slice(9,17).trim()` 完全同构，merged 里只有一种格式。
+            merged.set(Number(ph), { name: o.name, l1: l1s, l2: l2s,
+              epoch: t.EPOCH_Y2 * 1000 + t.EPOCH_DOY, cospar: cosparField(om.OBJECT_ID || o.cospar).trim() });
+            // ★ V1.9.1（1.4）：只在"**占位号 ≠ 真号**"时才记映射。
+            //   映射表（data/omm_norad.json）的**语义就是"占位号 → 真号"**，供前端把
+            //   写进 TLE 的占位号还原成真号。而 S5 既是 6 位号的唯一通路、又是全量的兜底通路，
+            //   对 ≤5 位号的对象 ph === 真号（无占位），记进去就是 `44785 → 44785` 这种**自映射**：
+            //   语义上无意义、还会让"映射条数"这类统计失真（端到端断言正是这样抓到的）。
+            //   判据直接用「真号位数 > 5」（= 需要占位号的那种），比比较字符串更直白。
+            if (String(o.norad).length > 5) OMM_IDS[ph] = o.norad;
+            from.omm = (from.omm || 0) + 1;
+          }
+
+        } catch (e) {
+
+          // ★ V1.9.9.630：`tleFromOmm` 现在会为**坏历元**抛错（以前会产出一条 70 列的 L1）。
+          //   这里必须仍然把它算作"真失败"并记账 —— 否则那颗星会**静默缺失**，
+          //   而"缺失"在页面上表现为"少一颗星"，比报警难查得多。
+          ommErr++;
+          if (ommErrMsg.length < 3) ommErrMsg.push(o.norad + ': ' + ((e && e.message) || '转换/解析失败'));
+
+        }    }
     await sleep(120);
   }
   if (ommTodo.length) {
@@ -1172,6 +1233,7 @@ if (NET_DOWN_N > 0 && NET_OK_N === 0) {
   console.error('   已以非零码（8）结束 —— **不允许"零数据但任务成功"**。');
   if (!process.exitCode) process.exitCode = 8;
 }
+const STALE_DAYS = 3;   // ★ 2026-12-14：上移（结果导向判定要用它，原声明在后面）
 if (NET_ISSUES.length) {
   console.error('❌ CelesTrak 返回**非 200**（' + NET_ISSUES.length + ' 次）—— 按使用政策必须立即停下交人排查：');
   NET_ISSUES.slice(0, 8).forEach(it => console.error('   · ' + it.status + ' ← ' + it.url));
@@ -1179,10 +1241,36 @@ if (NET_ISSUES.length) {
   console.error('   注意：本档只收**固定端点**（GROUP= / satcat.csv）与 404/301 类真异常；');
   console.error('        点名探测（CATNR=/NAME=、S4 备源 /api/tle/<norad>）的 5xx 已降级为上面的告警，');
   console.error('        其 404 视为"查无此项"不入账（2026-10-20 起）。');
-  console.error('   已以非零码（7）结束。排查：`curl -sSI "<上面的 URL>"`。');
-  if (process.exitCode !== 6) process.exitCode = 7;
+  // ★★ 2026-12-14（外部调研 9）：**结果导向** —— 先问"这轮的产物守住了吗"，再决定是否阻断。
+  //   12-11 20:23 实测：S5 批量化之前的逐颗补拉撞限流 → 固定端点一次非 200 → exit 7，
+  //   但那轮的数据本身是完整的 —— "某个固定端点在闹脾气"不该丢弃**完整的数据**。
+  //   判据（全部通过才降级为告警）：
+  //     ① 两份 TLE 条数 ≥ 400（正常量级 560+/300+，下限留足余量）；
+  //     ② 最新历元 ≤ STALE_DAYS(3 天)；
+  //     ③ S5 真失败 = 0（兜底通路一次都没失败）。
+  //   任一不通过 → 维持 exit 7（数据确实不完整，必须人工看）。
+  const cntOf = (f) => { try { return readTLE(f).size; } catch (e) { return 0; } };
+  const freshOf = (f) => {
+    try {
+      let b = 0;
+      for (const s of readTLE(f).values()) if (s.epochMs > b) b = s.epochMs;
+      return b ? (Date.now() - b) / 86400000 <= STALE_DAYS : false;
+    } catch (e) { return false; }
+  };
+  const gwN = cntOf('ct_hulianwang.tle'), qfN = cntOf('ct_qianfan.tle');
+  const intact = gwN >= 400 && qfN >= 400 &&
+                 freshOf('ct_hulianwang.tle') && freshOf('ct_qianfan.tle') && ommErr === 0;
+  if (intact) {
+    console.error('⚠️ **结果导向判定：数据完整**（gw ' + gwN + ' 条 / qf ' + qfN + ' 条、历元新鲜、S5 零失败）' +
+      '→ 降级为告警（OUTCOME=degraded），**不再阻断本轮**。');
+    if (process.exitCode === 7) process.exitCode = 0;
+  } else {
+    console.error('   结果导向判定：数据**不完整**（gw ' + gwN + '/400、qf ' + qfN + '/400、历元新鲜=' +
+      [freshOf('ct_hulianwang.tle'), freshOf('ct_qianfan.tle')].join('/') + '、S5 真失败=' + ommErr + '）→ 维持非零退出。');
+    console.error('   已以非零码（7）结束。排查：`curl -sSI "<上面的 URL>"`。');
+    if (process.exitCode !== 6) process.exitCode = 7;
+  }
 }
-const STALE_DAYS = 3;
 if (!process.env.CISTRACK_SKIP_STALE_CHECK) {
   const staleInfo = [];
   for (const f of ['ct_hulianwang.tle', 'ct_qianfan.tle']) {
@@ -1212,4 +1300,24 @@ if (!process.env.CISTRACK_SKIP_STALE_CHECK) {
   } else {
     console.log('数据新鲜度：最新历元落后 ' + worst.ageDays.toFixed(2) + ' 天（阈值 ' + STALE_DAYS + ' 天）✓');
   }
+}
+
+// ★★ 2026-12-14（外部调研 9）：**退出码单表 + OUTCOME 行** —— 一处可读的"这台机器怎么表态"。
+//   0 ok                 正常（含 degraded：固定端点抱怨但数据完整，见上方结果导向判定）
+//   2 script_guard       代码/数据里出现会截断 <script> 的内容（build.mjs 同口径，此处为占位说明）
+//   3 bad_lines          TLE 坏行闸门（解析层产出非法行）
+//   4 satcat_missing     satcat.csv 拉取失败且无旧副本
+//   5 stale              最新历元 > 3 天（本轮没拿到新数据）
+//   6 include_list_changed  纳入清单（INCLUDE）与目录对不上
+//   7 endpoint_errors    固定端点非 200 且**数据不完整**（完整时已在上面降级）
+//   8 upstream_down      上游整条不可达（一次成功应答都没有）
+//   9 subset_shrunk      子集变窄（疑似上游改编号）
+// ⚠️ 8 在两个脚本里有不同含义（mkdata 的 8 = 颗数缺失）——CI 的宽容**只包 refresh 的 8**，
+//   mkdata 是独立步骤、照常失败。此处已在代码注释里各自说明。
+{
+  const EXIT_NAMES = { 0: 'ok', 3: 'bad_lines', 4: 'satcat_missing', 5: 'stale',
+                       6: 'include_list_changed', 7: 'endpoint_errors',
+                       8: 'upstream_down', 9: 'subset_shrunk' };
+  const code = process.exitCode || 0;
+  console.log('OUTCOME=' + (EXIT_NAMES[code] || ('exit_' + code)));
 }

@@ -243,7 +243,14 @@ jobs:
         #   ③ `tleEpochMs` 把坏历元 parseFloat 成"看似正常的 2009 年时间戳"。
         env:
           CISTRACK_TMP: ${{ runner.temp }}
-        run: node scripts/e2e_adversarial.mjs
+        run: |
+          node scripts/e2e_adversarial.mjs
+          # ★ 2026-12-14（外部调研 13）：两支离线端到端进 CI ——
+          #   e2e_fake_sat = 伪卫星注入（页面会不会渲染出不存在的东西）
+          #   e2e_extreme_data = 极端数据（超大/空/畸形输入不崩不假绿）
+          #   此前只在本机跑，CI 不覆盖 —— 校验层与数据落库解耦的第一批增量。
+          node scripts/e2e_fake_sat.mjs
+          node scripts/e2e_extreme_data.mjs
 
 
       - name: 仓库卫生检查（防过程类文件入库 —— V1.9.5 起强制）

@@ -110,13 +110,17 @@ let REFRESH_EXITCODE = 0;
     if (u.includes('pub/satcat.csv')) return R(200, rows.join('\n'));
     if (u.includes('tle.ivanstanojevic.me')) return R(404, '');
     const isJson = /FORMAT=json/i.test(u);
-    const mCat = u.match(/CATNR=(\d+)/);
+    // ★ 2026-12-14（配套 V2.0.0.712 的 S5 批量化）：CATNR 支持**逗号列表** ——
+    //   产品侧已改为"每批 ≤50 颗"的批量请求（外部调研 12），桩必须同步升级，
+    //   否则每批只会解析出第一颗（实测：待补 54 → 补到 2）。行为对齐真上游：
+    //   · FORMAT=json：返回**数组**（只含能合成的星；全部查无 → "No GP data found"）
+    //   · FORMAT=tle：只要列表里有 >5 位号，一律 "No GP data found"（6 位号 TLE 通路不存在）
+    const mCat = u.match(/CATNR=([\d,]+)/);
     if (mCat) {
-      const n = +mCat[1];
-      // 真实行为：编目号 >5 位的 FORMAT=tle 一律 "No GP data found"
-      if (!isJson) return R(200, String(n).length > 5 ? 'No GP data found' : '');
-      const o = synthOmm(n);
-      return o ? R(200, JSON.stringify([o])) : R(200, 'No GP data found');
+      const ids = mCat[1].split(',').map(Number).filter(Number.isFinite);
+      if (!isJson) return R(200, ids.some(n => String(n).length > 5) ? 'No GP data found' : '');
+      const arr = ids.map(n => synthOmm(n)).filter(Boolean);
+      return arr.length ? R(200, JSON.stringify(arr)) : R(200, 'No GP data found');
     }
     // ★ V1.9.5（H42）：S1（GROUP=）走 JSON 时**真的返回一个数组** —— 覆盖"迁移后的主通路"。
     //   返回集合 = 起点里那些 ≤5 位号的卫星（6 位号对象在真实场景里由 S5 兜底；
