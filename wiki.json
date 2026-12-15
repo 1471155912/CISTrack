@@ -1,21 +1,21 @@
 {
  "gw": {
-  "asOf": "2026-12-13",
+  "asOf": "2026-12-16",
   "article": "星网",
   "launched": {
-   "n": 284,
-   "zh": "试验星32+高轨业务星3+低轨业务星249",
-   "en": "test 32 + GEO service 3 + LEO service 249"
+   "n": 293,
+   "zh": "试验星32+高轨业务星3+低轨业务星258",
+   "en": "test 32 + GEO service 3 + LEO service 258"
   },
   "inOrbit": {
-   "n": 280,
-   "zh": "试验星28+高轨业务星3+低轨业务星249",
-   "en": "test 28 + GEO service 3 + LEO service 249"
+   "n": 289,
+   "zh": "试验星28+高轨业务星3+低轨业务星258",
+   "en": "test 28 + GEO service 3 + LEO service 258"
   },
-  "launches": "44/45"
+  "launches": "45/46"
  },
  "qf": {
-  "asOf": "2026-12-13",
+  "asOf": "2026-12-16",
   "article": "千帆星座",
   "launched": {
    "n": 280,
@@ -30,10 +30,10 @@
   "launches": "20/20"
  },
  "_readme": "改这里就能更新网页顶部的词条计数（launched=已发射, inOrbit=在轨, launches=发射成功/总）。改完保存，访客刷新即可看到。",
- "asOf": "2026-12-13",
- "checkedAt": "2026-12-13 00:04",
+ "asOf": "2026-12-16",
+ "checkedAt": "2026-12-16 00:00",
  "cards": {
-  "asOf": "2026-12-14 00:03",
+  "asOf": "2026-12-16 00:03",
   "error": "",
   "n": 37
  }
