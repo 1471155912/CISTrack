@@ -89,6 +89,12 @@ jobs:
         with:
           node-version: '20'
 
+      - name: 安装依赖（npm ci —— 所有 node 步骤共用；jsdom 等在这里一次性就位）
+        # ★ 2026-12-16（五连红根治）：npm ci 原来藏在冒烟步骤内部 —— 任何**更早**的步骤
+        #   只要 import 了 npm 包就会炸（12-14~12-16 五连红：e2e_fake_sat 找不到 jsdom，
+        #   数据停更 57h）。依赖准备与使用者从此解耦。
+        run: npm ci --no-audit --no-fund --loglevel=error
+
       - name: 离线自检（6 位编目号/OMM 通路 —— 失败即停，避免"静默丢数据"）
         # V1.9.1：这组自检是"55 颗卫星整批消失"事故的防复发闸门。
         #   ⚠️ 只跑**不依赖数据文件**的纯函数那套。`omm.mjs --selftest` 要读 data/ct_*.tle
@@ -226,33 +232,6 @@ jobs:
         if: always()
         run: node scripts/check_freshness.mjs --max-hours 48
 
-      - name: 对抗性测试（喂坏数据 —— V1.9.9.630 起纳入 CI）
-        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
-        # 为什么必须有这一步（与 smoke / e2e 的分工）：
-        #   · `smoke.mjs` 校验的是**源码性质**（该有的守卫在不在、判据写没写对）；
-        #   · `e2e_*_offline` 校验的是**正常路径**（健康数据能跑通）；
-        #   · 这一步校验第三种东西：**喂坏数据时，管道是"正确拒绝"还是"静默写坏产物"**。
-        #     本项目历史上绝大多数静默失败都是后者 —— 上游给了怪东西，脚本当成正常值写下去，
-        #     日志一片绿、页面少几颗星。正常路径永远测不出这类问题。
-        # 完全离线、不碰网络；所有造数据都在 `CISTRACK_TMP` 下的临时副本里做，跑完自动清理。
-        # ★ V2.0.0.632：顺序改为"构建 → 对抗 → 卫生 → 提交 → 冒烟"，本步在提交之前跑，
-        #   坏输入必须在落库前被拦住（它比显示层断言更接近数据完整性）。
-        # 它同时是 V1.9.9.630 那三个真缺陷的**回归守卫**：
-        #   ① `tleHealth` 只查 isFinite → 放过"倾角 999 / 平均运动 0"这类物理不可能值；
-        #   ② `tleFromOmm` 历元为 NaN 时产出 **70 列** L1（定宽错位，且没人查 L1）；
-        #   ③ `tleEpochMs` 把坏历元 parseFloat 成"看似正常的 2009 年时间戳"。
-        env:
-          CISTRACK_TMP: ${{ runner.temp }}
-        run: |
-          node scripts/e2e_adversarial.mjs
-          # ★ 2026-12-14（外部调研 13）：两支离线端到端进 CI ——
-          #   e2e_fake_sat = 伪卫星注入（页面会不会渲染出不存在的东西）
-          #   e2e_extreme_data = 极端数据（超大/空/畸形输入不崩不假绿）
-          #   此前只在本机跑，CI 不覆盖 —— 校验层与数据落库解耦的第一批增量。
-          node scripts/e2e_fake_sat.mjs
-          node scripts/e2e_extreme_data.mjs
-
-
       - name: 仓库卫生检查（防过程类文件入库 —— V1.9.5 起强制）
         if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # 为什么挂在**提交之前**：紧随其后的 `git add -A` 会把工作区里一切新文件都提交上去 ——
@@ -364,6 +343,33 @@ jobs:
             echo "OK：Gitee 已与 GitHub 对齐"
           fi
 
+      - name: 对抗性测试（喂坏数据 —— V1.9.9.630 起纳入 CI）
+        if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
+        # 为什么必须有这一步（与 smoke / e2e 的分工）：
+        #   · `smoke.mjs` 校验的是**源码性质**（该有的守卫在不在、判据写没写对）；
+        #   · `e2e_*_offline` 校验的是**正常路径**（健康数据能跑通）；
+        #   · 这一步校验第三种东西：**喂坏数据时，管道是"正确拒绝"还是"静默写坏产物"**。
+        #     本项目历史上绝大多数静默失败都是后者 —— 上游给了怪东西，脚本当成正常值写下去，
+        #     日志一片绿、页面少几颗星。正常路径永远测不出这类问题。
+        # 完全离线、不碰网络；所有造数据都在 `CISTRACK_TMP` 下的临时副本里做，跑完自动清理。
+        # ★ V2.0.0.632：顺序改为"构建 → 对抗 → 卫生 → 提交 → 冒烟"，本步在提交之前跑，
+        #   坏输入必须在落库前被拦住（它比显示层断言更接近数据完整性）。
+        # 它同时是 V1.9.9.630 那三个真缺陷的**回归守卫**：
+        #   ① `tleHealth` 只查 isFinite → 放过"倾角 999 / 平均运动 0"这类物理不可能值；
+        #   ② `tleFromOmm` 历元为 NaN 时产出 **70 列** L1（定宽错位，且没人查 L1）；
+        #   ③ `tleEpochMs` 把坏历元 parseFloat 成"看似正常的 2009 年时间戳"。
+        env:
+          CISTRACK_TMP: ${{ runner.temp }}
+        run: |
+          node scripts/e2e_adversarial.mjs
+          # ★ 2026-12-14（外部调研 13）：两支离线端到端进 CI ——
+          #   e2e_fake_sat = 伪卫星注入（页面会不会渲染出不存在的东西）
+          #   e2e_extreme_data = 极端数据（超大/空/畸形输入不崩不假绿）
+          #   此前只在本机跑，CI 不覆盖 —— 校验层与数据落库解耦的第一批增量。
+          node scripts/e2e_fake_sat.mjs
+          node scripts/e2e_extreme_data.mjs
+
+
       - name: 守卫写法巡检（防止再把上游数据写成期望）
         if: env.UPSTREAM_DOWN != '1'   # 上游不可达跳过本轮：这些步骤依赖本轮产物，跳过（新鲜度闸门与汇总仍跑）
         # ★ 2026-11-29：这一类错误反复发生（11-07 停更 15 天 / 11-20 / 11-22 / 11-29 连红 9 次），
@@ -393,7 +399,6 @@ jobs:
         run: |
           set -e
           set -o pipefail
-          npm ci --no-audit --no-fund --loglevel=error
           node smoke.mjs 2>&1 | tee smoke.log
 
       - name: 冒烟结果汇总（数据形态 WARN → summary / Issue，不阻断）
@@ -457,6 +462,33 @@ jobs:
               } > /tmp/warn_comment.md
               gh issue comment "$OPEN" --body-file /tmp/warn_comment.md || true
             fi
+          fi
+
+      - name: 停更看门狗（仓库 TLE 提交 >30h → data-warn Issue；>48h 判红）
+        # ★★ 2026-12-16（五连红根治）：新鲜度闸门测的是 **runner 工作副本**的 data/ct_*.tle，
+        #   测不到"仓库侧停更"——12-14~12-16 五连红期间，对抗性挡住提交、数据停在 12-14，
+        #   每班闸门却全绿（runner 每班都拿到新鲜副本）。本步骤直接看 **git 历史**：
+        #   data/ct_hulianwang.tle 的最后一次提交超过 30h → 开 data-warn Issue 提醒；
+        #   超过 48h → 同样开 Issue 并判红（需要人工排查的真实停更）。
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          LAST=$(git log -1 --format=%at -- data/ct_hulianwang.tle)
+          AGEH=$(( ( $(date +%s) - LAST ) / 3600 ))
+          echo "仓库内最新 TLE 数据提交于 ${AGEH} 小时前"
+          TITLE="CISTrack TLE data not updated for ${AGEH}h (CI watchdog)"
+          OPEN=$(gh issue list --label data-warn --state open --json number --jq 'length' 2>/dev/null || echo 0)
+          if [ "$AGEH" -gt 48 ]; then
+            if [ "$OPEN" = "0" ]; then
+              gh issue create --title "$TITLE" --label data-warn --body "Repository TLE was last committed ${AGEH}h ago. Check CelesTrak reachability from Actions and the latest failing run's step log."
+            fi
+            echo "::error::仓库 TLE 数据 ${AGEH}h 未更新（>48h）—— 已开/沿用 data-warn Issue，需人工排查"
+            exit 1
+          elif [ "$AGEH" -gt 30 ] && [ "$OPEN" = "0" ]; then
+            gh issue create --title "$TITLE" --label data-warn --body "Repository TLE was last committed ${AGEH}h ago. Watch the next scheduled run; the issue stays open until data lands."
+            echo "::warning::仓库 TLE 数据 ${AGEH}h 未更新（30-48h 观察窗）—— 已开 data-warn Issue"
           fi
 
       - name: 上传冒烟日志（失败时留证）

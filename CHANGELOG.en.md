@@ -4253,6 +4253,36 @@ map coverage area redone; map zoom; section numbering aligned; globe visibility 
 
 The first deliverable version: main title rewritten; rocket links added to the launch-batch table; the footer byline; **opening the page refreshes the orbital elements online**
 (falling back to the built-in snapshot on failure, with no loss of functionality); three responsive breakpoints.
+
+## [V2.0.0.713] — 2026-12-16 (stall-incident fix: five consecutive reds, 57h)
+
+> Five consecutive scheduled runs failed 12-14~12-16 and data stalled 57h. Direct cause: the two e2e
+> scripts added to CI in L1-13 require jsdom, but `npm ci` lived inside the smoke step five steps later
+> -> the adversarial step crashed -> the commit step was skipped. Three structural fixes:
+
+### 1. Dependency preparation decoupled (stop-bleeding)
+- `npm ci` moved out of the smoke step into its own step (step 2, shared by all node steps).
+
+### 2. Data gate vs test gate tiered (root fix)
+- **Adversarial (+ both e2e) moved after commit/push and mirror**: data integrity is enforced by
+  refresh's own gates (outcome-based / freshness / bad-lines, all before the commit); the adversarial
+  suite is a **pipeline-structure guard** — red means code problems, but no longer freezes data.
+  Same root as 12-06 (D4) and this incident, consistent with the 11-12 principle.
+- New order: cache -> npm ci -> offline selftest -> refresh -> freshness -> hygiene -> **commit -> mirror**
+  -> adversarial+e2e -> guard-lint -> smoke.
+
+### 3. Repository-side staleness watchdog (root fix)
+- New always-run step: reads the **last commit time** of data/ct_hulianwang.tle from git —
+  > 30h opens a `data-warn` issue (deduped); > 48h opens it and **fails the run**.
+  The freshness gate measured the runner's working copy (fresh every run) and could not see the
+  repository-side stall — this 57h stall with all-green gates is the proof. The local watchdog
+  (update_tle_watchdog.bat) is still recommended; they complement each other.
+
+### 4. Misc
+- H42 guard distance {0,700} -> 5000 (outcome-based block, same source as failure C/E).
+- CHANGELOG bilingual glue fixed: 711/712 headings were glued onto separator lines / the previous
+  paragraph tail (insertions whose block lacked a leading newline), breaking the bilingual count
+  assertion -> 55/55 aligned.
 ## [V2.0.0.712] — 2026-12-14 (L1 round: items 9-13)
 
 > Lands external-review items 9-13, plus two root fixes for the local task found during L0 wrap-up.

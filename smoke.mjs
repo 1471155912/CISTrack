@@ -4681,11 +4681,19 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
     assert('A1：第一个节点时显示 `—`（灰：color:var(--dim)）',
       (function () { k3.climbInfoAt(69572, 0); const r = lastRow(); return /—$/.test(r.txt) && /var\(--dim\)/.test(r.style); })(),
       JSON.stringify((function () { k3.climbInfoAt(69572, 0); return lastRow(); })()));
-    assert('A1：正变化 → 带 `+`、两位小数、**绿色** #2f9e44，且数值 = 与前一节点之差',
+    // ★ V2.0.0.713：正差样本**从数据反推期望**（不变量式）—— 12-16 刷新后 69572 的前两点
+    //   densify 出等值点（Δ=0），渲染按 0=灰、旧断言按"正"要绿 → 红。这与下方负差断言
+    //   2026-10-15 的教训**同坑第二次**：写死"某星第 N 点的差值符号"就是写数据快照。
+    //   新判据：期望值由 pts[1]-pts[0] 反推，断言**渲染与符号自洽**——
+    //     Δ>0 → '+x.xx' 绿；Δ=0 → 'x.xx' 灰；Δ<0 → '-x.xx'（色由下一条动态负差断言覆盖）。
+    assert('A1：颜色与数值随差值符号**自洽**（正→+绿 / 0→灰；期望值从数据反推，不写死样本符号）',
       (function () {
         k3.climbInfoAt(69572, 1);
         const r = lastRow(), exp = (poi.pts[1].v - poi.pts[0].v);
-        return r.txt === '轨道高度变更+' + exp.toFixed(2) + 'km' && /#2f9e44/.test(r.style);
+        const shown = Math.abs(exp).toFixed(2);
+        if (exp > 0)  return r.txt === '轨道高度变更+' + shown + 'km' && /#2f9e44/.test(r.style);
+        if (exp === 0) return r.txt === '轨道高度变更' + shown + 'km' && /var\(--dim\)/.test(r.style);
+        return r.txt === '轨道高度变更-' + shown + 'km';   // 负差色值由下一条动态负差断言覆盖
       })(), JSON.stringify((function () { k3.climbInfoAt(69572, 1); return lastRow(); })()));
     // ★ V1.9.5（数据自适应改造）：旧版写死"63429 的前两点差为负"来验证负变化的黄渲染 ——
     //   但那是**数据快照**而非性质：2026-10-15 12:00 刷新后 densify 重采样，该两点差变成 +0.30，
@@ -5486,7 +5494,7 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
       /const probeQuery = \/\[\?&\]\(NAME\|CATNR\)=\/i\.test\(url\.trim\(\)\);/.test(refreshSrc) &&
       /if \(!\(r\.status === 404 && probeQuery\)\) NET_ISSUES\.push\(|else if \(!\(r\.status === 404 && probeQuery\)\) \{/.test(refreshSrc) &&
       /const NET_ISSUES = \[\];/.test(refreshSrc) && /const FORMAT_ALARM = \[\];/.test(refreshSrc) &&
-      /if \(NET_ISSUES\.length\) \{[\s\S]{0,700}?process\.exitCode = 7;/.test(refreshSrc) &&
+      /if \(NET_ISSUES\.length\) \{[\s\S]{0,5000}?process\.exitCode = 7;/.test(refreshSrc) &&
       /if \(FORMAT_ALARM\.length\) \{[\s\S]{0,800}?process\.exitCode = 6;/.test(refreshSrc));
     // ★★ 2026-10-20 回归守卫（故障 C）：**点名探测的 5xx 必须降级为软告警，不能一票否决**。
     //   事故：run 39437803662 里 `S5 OMM 待补 45 / 失败 2`（100794、100974 各 HTTP 500），
