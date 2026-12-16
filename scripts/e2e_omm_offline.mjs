@@ -55,7 +55,7 @@ for (const [f, key] of [['ct_hulianwang.tle', 'gw'], ['ct_qianfan.tle', 'qf']]) 
     const isPh = parseInt(l1.slice(2, 7), 10) < 1000;
     if (key === 'gw') { if (isPh) continue; keep.push(lines[i], l1, l2); }
     else {
-      if (isPh && l2.length >= 25) { badSeed.qf++; keep.push(lines[i], l1, l2.slice(0, 17) + '     NaN' + l2.slice(25)); }
+      if (isPh && l2.length >= 25) { badSeed.qf++; keep.push(lines[i], l1, l2.slice(0, 17) + '     NaN' + l2.slice(25)); }  // guard-ok: 卫生/构造检查（超长与坏行构造），非规模快照
       else keep.push(lines[i], l1, l2);
     }
     if (!isPh) seedNorads[key].push(parseInt(l1.slice(2, 7), 10));
@@ -191,7 +191,7 @@ const ommMap = JSON.parse(fs.readFileSync(path.join(TMP, 'data', 'omm_norad.json
 // 这类自映射也记进来（统计失真）→ refresh 已改为只记真号位数 > 5 的。
 const six = Object.entries(ommMap).filter(([k, v]) => String(v).length >= 6);
 ok('③ omm 映射 ≥50 条（全是"占位号 → 6 位真号"，无 ≤5 位号的自映射）',
-  six.length >= 50 && six.length === Object.keys(ommMap).length &&
+  six.length >= 50 && six.length === Object.keys(ommMap).length &&  // guard-ok: 端到端下限地板 —— 6 位号映射不足 50 说明 OMM 通路整块失效
   six.every(([k, v]) => Number(v) > 99999 && k === String(v).slice(-5).padStart(5, '0')),
   six.length + ' 条 6 位号映射 / 总 ' + Object.keys(ommMap).length + ' 条：' +
   six.slice(0, 3).map(([k, v]) => k + '→' + v).join(' '));

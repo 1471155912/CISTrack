@@ -38,10 +38,20 @@ const DEFAULT_FILES = ['smoke.mjs'].concat(
 );
 
 // 上游数据计数器（名字本身就在说"我在数上游的东西"）
+// ★★ 2026-12-16（L1-14，外部调研 B7）：R1 判据**泛化**——不再依赖固定变量名清单。
+//   B7 漏报例：`launched.n > 100` / `>= 38` / `.length >= 50`——变量名不在旧清单里，
+//   于是"对上游计数用绝对阈值"的写法大面积漏报。新判据按**形态**判定：
+//     R1a：旧清单变量（N≥2，语义明确的高危名，保留低阈值）；
+//     R1b：**任意表达式**的 .length / .size / .n 与数字比较（N≥10——两位数以上几乎必是
+//          "数据规模快照"；一位数多为结构检查，放过）。反向（数字在左）同样处理。
+//   ⚠️ 排除 `=== 0` / `> 0`（空/非空检查不是快照）与 `!== 0`。
 const COUNTER = /\b(nObj|nDigui|nBat|geo|nGeo|onLayer(?:\.length)?|histIds\.size|orbS\.length|raiS\.length|liveS\.length|labs\.length)\b\s*(>=|<=|===|==|!==|!=|>|<)\s*(\d+)/;
 const SATS_LEN = /\.sats\.length\s*(>=|<=|===|==|!==|!=|>|<)\s*(\d+)/;
+const LEN_GEN = /([\w.$]+(?:\.length|\.size|\.n))\b\s*(>=|>|===)\s*(\d{2,})\b/;
+const LEN_GEN_LEFT = /(\d{2,})\b\s*(<=|<)\s*([\w.$]+(?:\.length|\.size|\.n))\b/;
 // 同一件事写反方向：`5 <= nObj`。顺序不同而已，仍是"对上游数据用绝对阈值"。
 const COUNTER_LEFT = /\b(\d+)\s*(>=|<=|===|==|!==|!=|>|<)\s*(nObj|nDigui|nBat|geo|nGeo|onLayer(?:\.length)?|histIds\.size|orbS\.length|raiS\.length|liveS\.length|labs\.length)\b/;
+// === 0 / > 0 是"空/非空检查"，不是规模快照——泛化判据天然不抓（N≥10 且不含 ===0）。
 const NAME_EQ = /\b(shortName|zhName|fullName|nameOf|fullNameOf)\s*\([^)]*\)\s*===\s*'/;
 // `s.name === 'string'` 这种是**类型判断**，不是"拿名字当期望"，要排除
 const RAWNAME_EQ = /\bs\.name\s*===\s*'(?!string'|number'|object'|boolean'|undefined'|function')/;
@@ -67,8 +77,21 @@ export function lintText(text, file = '(inline)') {
     if (!rule && (m = COUNTER_LEFT.exec(code))) {
       if (Number(m[1]) >= 2) rule = 'R1 数据计数器用绝对阈值';
     }
+    // ★ L1-14：R1b 泛化——任意 .length/.size/.n 与两位数比较（含反向）。
+    //   === 0 / > 0 的空检查不会命中（数字必须 ≥10）。
+    if (!rule && ((m = LEN_GEN.exec(code)) || (m = LEN_GEN_LEFT.exec(code)))) {
+      const n = Number(m[3] !== undefined ? m[3] : m[1]);
+      if (n >= 10) rule = 'R1 数据计数器用绝对阈值（泛化）';
+    }
     if (!rule && (NAME_EQ.test(code) || RAWNAME_EQ.test(code))) rule = 'R2 写死名字当期望';
     if (!rule && SIZE_LIMIT.test(code)) rule = 'R3 体积/长度硬上限';
+    // ★ L1-14：R4 豁免**必须带理由**——裸 `guard-ok`（后面没有 `: 理由`）不再视为豁免，
+    //   直接记违规。理由会被打印（汇总可见），复审有据。
+    if (hasPragma && !/guard-ok:\s*\S/.test(ln)) {
+      out.push({ file, line: i + 1, rule: 'R4 豁免未写理由（guard-ok: 后必须跟说明）',
+        text: ln.trim().slice(0, 140) });
+      return;
+    }
     if (!rule) return;
     const rec = { file, line: i + 1, rule, text: ln.trim().slice(0, 140) };
     if (hasPragma) waived.push(rec); else out.push(rec);

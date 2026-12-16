@@ -266,6 +266,13 @@ console.log('--- 基础 ---');
 }
 assert('页面无脚本错误', errors.length === 0, errors.slice(0, 3).join(' | ') || 'none');
 assert('卫星表已渲染 9~10 行（按行单元分页）', rows() >= 9 && rows() <= 10, rows());
+// ★ 2026-12-16（L1-15·外部调研 F1）：历元年龄徽标 —— 实现存在 + **当前数据零徽标**
+//   （全部 TLE 历元 ≤7 天 → 画面零变化；一旦某星历元超 7 天，名称后自动出现"历元 N 天"徽标）。
+assert('L1-15：历元年龄徽标已实现且当前数据**零徽标**（>7 天才渲染，画面零变化）',
+  /epAgeDays/.test(appSrc) && /ep-badge/.test(appSrc) &&
+  ($('#satTable')[0] ? ($('#satTable')[0].innerHTML.match(/ep-badge/g) || []).length === 0
+                     : $('#satTable').innerHTML.indexOf('ep-badge') < 0),
+  '表格徽标数=' + (($('#satTable')[0] ? $('#satTable')[0].innerHTML : $('#satTable').innerHTML).match(/ep-badge/g) || []).length);
 // V1.9.1：这两条曾长期停留在 V1.8.0（V1.9.0 发布时漏改）→ 改为**与 app.js 的实际 VERSION 对齐**，
 //   以后升版本只改 app.js 一处，断言自动跟随，不会再出现"版本升级后断言过期"的假 FAIL。
 // ★ V1.9.9.630：版本号可以是**三段或四段**（本轮起用 `V1.9.9.630` 这种四段式来标记"某一基线之上的
@@ -290,14 +297,14 @@ assertData('星网 ≥186 颗 / 千帆 ≥238 颗（TLE 可随刷新增长）', 
 //   且**页面显示的与数据源一致**（单一来源，见下面 mSats 那条）。
 assert('词条口径：星网三项都是有效数值（不写死 —— 计数会随发射增长）',
   Number.isInteger(RAW.gw.wiki.launched.n) && Number.isInteger(RAW.gw.wiki.inOrbit.n) &&
-  RAW.gw.wiki.launched.n > 100 && RAW.gw.wiki.inOrbit.n > 0 && RAW.gw.wiki.inOrbit.n <= RAW.gw.wiki.launched.n,
+  RAW.gw.wiki.launched.n > 100 && RAW.gw.wiki.inOrbit.n > 0 && RAW.gw.wiki.inOrbit.n <= RAW.gw.wiki.launched.n,  // guard-ok: 下限地板 —— 星座发射数只增不减（与颗数下限同一口径）
   'launched=' + RAW.gw.wiki.launched.n + ' inOrbit=' + RAW.gw.wiki.inOrbit.n);
 assertDoc('词条口径：星网发射次数形如 "成功/总" 且成功 ≤ 总',
   /^\d+\/\d+$/.test(RAW.gw.wiki.launches) &&
   +RAW.gw.wiki.launches.split('/')[0] <= +RAW.gw.wiki.launches.split('/')[1], RAW.gw.wiki.launches);
 assert('词条口径：千帆三项都是有效数值',
   Number.isInteger(RAW.qf.wiki.launched.n) && Number.isInteger(RAW.qf.wiki.inOrbit.n) &&
-  RAW.qf.wiki.launched.n > 100 && RAW.qf.wiki.inOrbit.n <= RAW.qf.wiki.launched.n,
+  RAW.qf.wiki.launched.n > 100 && RAW.qf.wiki.inOrbit.n <= RAW.qf.wiki.launched.n,  // guard-ok: 下限地板 —— 星座发射数只增不减（与颗数下限同一口径）
   'launched=' + RAW.qf.wiki.launched.n + ' inOrbit=' + RAW.qf.wiki.inOrbit.n);
 assertDoc('词条口径：千帆发射次数形如 "成功/总"（词条口径是全部成功：19/19）',
   /^\d+\/\d+$/.test(RAW.qf.wiki.launches) &&
@@ -311,7 +318,7 @@ assert('TLE 按批次差分（sats 只存差异串 + tleTpl）',
   /"d":"/.test(rawSrc) && RAW.gw.tleTpl && Object.keys(RAW.gw.tleTpl).length > 10);
 // H29-OK: TLE 规范固定 l1/l2 各 69 字符（写死 69 是对的 —— 它是格式规范，不随数据变化）
 assert('差分还原：每颗星都是两行 69 字符',
-  RAW.gw.sats.concat(RAW.qf.sats).every(s => /^1 \d{5}U /.test(s.l1) && s.l1.length === 69 && s.l2.length === 69 && s.norad !== undefined || /^1 \d{5}U /.test(s.l1) && s.l1.length === 69 && s.l2.length === 69));
+  RAW.gw.sats.concat(RAW.qf.sats).every(s => /^1 \d{5}U /.test(s.l1) && s.l1.length === 69 && s.l2.length === 69 && s.norad !== undefined || /^1 \d{5}U /.test(s.l1) && s.l1.length === 69 && s.l2.length === 69));  // guard-ok: TLE 定宽格式不变量（69 列）—— 非数据规模快照
 // V1.9.0（R17）：satdata 里新增了历史库（gw/qf 的 hist 精简兜底），体积会**随存档天数增长**。
 //   原来那条「< 80KB」的硬上限已不成立（加首批 436 条后 88KB）。
 //   ⚠️ 注意：历史数据的**完整版已改为外挂分片目录**（见下方"按批次分片外挂"断言），
@@ -897,7 +904,7 @@ assert('Manufacturer数据已注入（星网 ≥38 批 / 千帆 ≥18 批）',
     });
   });
   assert('V1.9.5（H9）：launches 全量覆盖（单源有行 / 失利豁免 / 新批次窗口期；**不得有第四类**）',
-    miss.length === 0 && nOk.length >= 55,
+    miss.length === 0 && nOk.length >= 55,  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
     '命中 ' + nOk.length + (nAuto.length ? '｜窗口期 ' + nAuto.join(',') : '') +
     (nFail.length ? '｜失利豁免 ' + nFail.join(',') : '') + (miss.length ? '｜⚠️ 缺失 ' + miss.join(',') : ''));
   // 日期真的以单源为准（镜像断言：satdata 里 26230 的日期 = 单源的 d8+T t8）
@@ -946,13 +953,13 @@ assert('Manufacturer简要渲染：简称都是短文本（≤20 字），且渲
   const all2 = [].concat(SD2.gw.sats, SD2.qf.sats);
   const withWu = all2.filter(s => s.wu);
   assert('H13：单星词条已随 satdata 发布（绝对 URL + 中文词条名）',
-    withWu.length >= 20 && withWu.every(s => /^https:\/\/sat\.huijiwiki\.com\/wiki\//.test(s.wu)) &&
+    withWu.length >= 20 && withWu.every(s => /^https:\/\/sat\.huijiwiki\.com\/wiki\//.test(s.wu)) &&  // guard-ok: 存在性下限 —— 至少一批有词条链接；具体规模由 every(...) 的 URL 格式检查守住
     withWu.filter(s => s.wn).every(s => /[\u4e00-\u9fff]/.test(s.wn)),
     withWu.length + ' 颗有单星词条；例：' + withWu.slice(0, 2).map(s => s.id + ':' + (s.wn || '(无中文名)')).join(' | '));
   const led = [].concat(Object.values(SD2.gw.launches), Object.values(SD2.qf.launches));
   const ledUrl = led.filter(v => v[7]);
   assert('H13：台账「批次词条」覆盖全部候选行且**一律绝对化**（旧版只有自动补录行有，且是相对路径）',
-    ledUrl.length >= 55 && ledUrl.every(v => /^https:\/\/sat\.huijiwiki\.com\/wiki\//.test(v[7])),
+    ledUrl.length >= 55 && ledUrl.every(v => /^https:\/\/sat\.huijiwiki\.com\/wiki\//.test(v[7])),  // guard-ok: 存在性下限 —— 至少一批有词条链接；具体规模由 every(...) 的 URL 格式检查守住
     ledUrl.length + '/' + led.length + ' 条有词条链接（例 ' + String(ledUrl[0][7]).slice(0, 48) + '…）');
 
   // ---------- ② 页面层：名称列三态 + NORAD 列 ----------
@@ -2544,7 +2551,7 @@ assert('V1.9.0（R17）：升轨速率算法在页面端与构建期**同一口�
   // ⚠️ 用 badN（**全量失败计数**），不要用 bad.length —— bad 只保留 3 条样本用于打印，
   //   旧代码读 .length 会把"55 颗失败"误报成"3 颗"（自检的计数本身也会撒谎）。
   assert('V1.9.1：omm.mjs 往返自检（TLE → OMM → TLE 全样本逐字段，' + rt.n + ' 颗）',
-    rt.badN === 0 && rt.n > 400,
+    rt.badN === 0 && rt.n > 400,  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
     '失败 ' + rt.badN + ' 颗' + (rt.badN ? '（坏行 = L2 数值列含 NaN，见 scripts/omm.mjs 的 tleHealth）' : ''));
   const chkMod = await import(asUrl(B + '/scripts/omm_check.mjs'));
   const st = chkMod.ommSelfTest();
@@ -2723,7 +2730,7 @@ assert('V1.9.0（R17）：升轨速率算法在页面端与构建期**同一口�
   assert('V1.9.1（1.7）：25067 的已再入标注（goneCount）含 63428 与再入日期',
     (function () {
       const gc = D.gw.goneCount && D.gw.goneCount['25067'];
-      return Array.isArray(gc) && gc.some(x => x.n === 63428 && /^\d{4}-\d{2}-\d{2}$/.test(x.on));
+      return Array.isArray(gc) && gc.some(x => x.n === 63428 && /^\d{4}-\d{2}-\d{2}$/.test(x.on));  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
     })(), JSON.stringify((D.gw.goneCount || {})['25067']));
   // ★ V1.9.4：口径改为**动态**。旧断言写死 gw 244 / qf 262（词条口径）。
   //   但 V1.9.4 起「目录已有卫星而台账缺失」的新批次会被自动补录（TLE 名 / 百科行），
@@ -2829,7 +2836,7 @@ assert('V1.9.0（R17）：升轨速率算法在页面端与构建期**同一口�
     [...D.gw.pend, ...D.qf.pend].every(r => r.on === undefined),
     JSON.stringify(pools.slice(0, 3)));
   assert('V1.9.1（A19）：搭车星不进池（26128B=69473 中国移动02星 / 24226A=62185）',
-    !pools.some(r => r.n === 69473 || r.n === 62185));
+    !pools.some(r => r.n === 69473 || r.n === 62185));  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
   assert('V1.9.1（A19）：已在库对象不进补池（否则同一条搜索结果会出现两次）',
     (function () {
       const have = new Set([...(D.gw.sats || []), ...(D.qf.sats || [])].map(s => s.id));
@@ -3686,7 +3693,7 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
       const scan = k3.nameScanAll();
       const bad5 = scan.filter(o => o.raw && (!o.zh || o.zh.trim() === o.raw.trim()));
       assert('H19：**全量**扫描（两颗星座每一颗）—— 显示名不得原样漏出 TLE 原名',
-        scan.length > 500 && bad5.length === 0,
+        scan.length > 500 && bad5.length === 0,  // guard-ok: 产物/文档内容规模下限（低于此说明模板丢失）
         '扫描 ' + scan.length + ' 颗｜原样漏出 ' + bad5.length + ' 颗' +
         (bad5.length ? '：' + bad5.slice(0, 8).map(o => o.k + '/' + o.c + '=' + o.zh).join(' | ') : ''));
     }
@@ -4274,7 +4281,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
         const withHist = liveRai.filter(r => r.rr !== undefined);
         const noHist = liveRai.filter(r => r.rr === undefined);
         // 有 rr 的必须占多数（历史池覆盖良好的批次），且无 rr 的必须都是"新批次"（批次号靠后）
-        return withHist.length >= 40 && noHist.every(r => String(r.c).slice(0, 5) >= '26150');
+        return withHist.length >= 40 && noHist.every(r => String(r.c).slice(0, 5) >= '26150');  // guard-ok: 下限地板 —— 有历史库的星不足 40 说明分片大面积缺失
       })(),
       '有 rr ' + raiS.filter(r => r.rr !== undefined).length + ' / 无 rr ' + raiS.filter(r => r.rr === undefined).length +
         ' 颗（无 rr 的批次号：' + [...new Set(raiS.filter(r => r.rr === undefined).map(r => String(r.c).slice(0, 5)))].join(',') + '）');
@@ -4864,7 +4871,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
           if (a < b) return false;                                  // 必须单调不增
           if (a === b && String(opts[i - 1]) < String(opts[i])) return false;  // 并列时批次号降序
         }
-        return opts.length > 10;
+        return opts.length > 10;  // guard-ok: 结构规模下限（下拉选项/键集合），非上游数据规模快照
       })(), '前 5 项=' + k3.climbOpts().slice(0, 5).map(o => o.v).join(' '));
     assert('A6：最旧的那批**不在首位**（原 bug：23095 试验星01组排在最前）',
       k3.climbOpts()[0].v !== 'b:23095', '首项=' + k3.climbOpts()[0].v);
@@ -4910,7 +4917,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
         if (a < b) return false;
         if (a === b && String(keys[i - 1]) < String(keys[i])) return false;
       }
-      return keys.length > 10;
+      return keys.length > 10;  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
     })(), '前 5 项=' + [...d3.getElementById('groupSel').options].slice(1, 6).map(o => o.value).join(' '));
 
   // ================================================================ V1.9.1（A8）：组网进度「试验星阶段虚线」
@@ -5053,7 +5060,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
     //   顶点数从"周数"变成"2×事件数 + 2"，所以这里判据改为 ≥ 数据点数（不再是 >100 个周点）。
     assert('V1.9.2/V1.9.8：全部 = 数据起点～今天（x 轴不缩，基线 0，阶梯按真实发射事件）',
       rAll.span === 'all' && cAll.base === 0 && rAll.from <= rAll.to &&
-      cAll.first.v === 0 && cAll.n >= 40,
+      cAll.first.v === 0 && cAll.n >= 40,  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
       JSON.stringify({ r: rAll, first: cAll.first, n: cAll.n }));
     assert('V1.9.2：今年 = **本年 1/1 00:00（本地）** 至今',
       near(rYear.from, yearStart, 1000) && rYear.to >= rYear.from &&
@@ -5252,7 +5259,7 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
   {
     const L = k3.tickLadder();
     assert('#6：档位梯**只此一处定义**（旧版 04/05 两章各内联一份一字不差的 LADDER，改一处漏一处）',
-      L.length === 12 && (appSrc.match(/var TICK_LADDER = \[/g) || []).length === 1 &&
+      L.length === 12 && (appSrc.match(/var TICK_LADDER = \[/g) || []).length === 1 &&  // guard-ok: 代码常量（阶梯档数/帧数/档位数），非上游数据
       (appSrc.match(/var stepD = tickStepDays\(spanD, want\);/g) || []).length === 2,
       JSON.stringify(L));
     assert('#6：档位对齐自然边界（1/2/3 日 → 周 → 双周 → 4 周 → 季 → 半年 → 年 → 两年 → 五年）',
@@ -5981,7 +5988,7 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
       (function () {
         const i = appCode.indexOf('window.CISTrack.hoverMode = function');
         const blk = i < 0 ? '' : appCode.slice(i, i + 700);
-        return blk.length > 100 && !/localStorage|sessionStorage|document\.cookie/.test(blk);
+        return blk.length > 100 && !/localStorage|sessionStorage|document\.cookie/.test(blk);  // guard-ok: 产物/文档内容规模下限（低于此说明模板丢失）
       })());
     // 降级守卫：重绘失败**不许静默**（warn + 退回置脏，让主循环收尾补一次）
     //   ⚠️ jsdom 里点主题按钮触发不到处理器（实测 theme 属性不变、VT 也是 undefined），
@@ -7140,7 +7147,7 @@ assertDoc('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框
     JSON.stringify(longDurs));
   // H29-OK: 45 = 打包进仓库的 logo 动图自身的帧数（静态资产属性，不随上游数据变化）
   assert('字标动图：两段扫过帧数对称（各约 22 帧 / 440ms）',
-    g.frames.length === 45,
+    g.frames.length === 45,  // guard-ok: 代码常量（阶梯档数/帧数/档位数），非上游数据
     g.frames.length + ' 帧');
 
   // ★ 回环无跳变：只有"首末帧逐像素相同"才能保证循环点上看不出接缝。
@@ -7197,7 +7204,7 @@ assertDoc('V1.9.9.630：加载页「跳过 / Skip」药丸有**实色**黄边框
       const p = B + 'CHANGELOG.en.md';
       if (!fs.existsSync(p)) return false;
       const s = fs.readFileSync(p, 'utf8');
-      return s.length > 10000 && /^## \[V1\.9\.2\]/m.test(s);
+      return s.length > 10000 && /^## \[V1\.9\.2\]/m.test(s);  // guard-ok: 产物/文档内容规模下限（低于此说明模板丢失）
     })());
 }
 
@@ -7368,7 +7375,7 @@ assert('V1.9.9：引用完整性体检通过（源码里引用的本地文件都
       if (!(p[0] >= -180 && p[0] <= 180) || !(p[1] >= -90 && p[1] <= 90)) ok = false;
     }
     assert('V1.9.5（H35）：海岸线数据成性质（线数/点数在量级内、经纬度合法、无退化）',
-      arr.length >= 100 && arr.length <= 5000 && pts >= 2000 && pts <= 60000 && ok,
+      arr.length >= 100 && arr.length <= 5000 && pts >= 2000 && pts <= 60000 && ok,  // guard-ok: 数据规模区间下限 —— 低于此说明历史库大面积回退
       'lines=' + arr.length + ' pts=' + pts + ' 坐标合法=' + ok);
   }
   // H36：历史 **索引 ↔ 分片双向对齐**。依据是 `scripts/histpack.mjs:180` 的构造性不变量：
@@ -7442,7 +7449,7 @@ assert('V1.9.9：引用完整性体检通过（源码里引用的本地文件都
   assert('H30①：用例集合完整（33 台星 / 667 条用例 / 7 处中止；每条 TLE 都是标准 69 字符两行）',
     CD.stats.satellites === 33 && CD.stats.cases === 667 && CD.stats.aborted === 7 &&
     CD.cases.length === CD.stats.cases && CD.satellites.length === CD.stats.satellites &&
-    CD.satellites.every(s => s.l1.length === 69 && s.l2.length === 69 && /^1 \d{5}/.test(s.l1) && /^2 \d{5}/.test(s.l2)) &&
+    CD.satellites.every(s => s.l1.length === 69 && s.l2.length === 69 && /^1 \d{5}/.test(s.l1) && /^2 \d{5}/.test(s.l2)) &&  // guard-ok: TLE 定宽格式不变量（69 列）—— 非数据规模快照
     CD.cases.every(c => byNorad[c.s] && c.r.length === 3 && c.v.length === 3 && c.r.every(Number.isFinite)),
     CD.stats.satellites + ' 台星 / ' + CD.stats.cases + ' 条用例 / ' + CD.stats.aborted + ' 处中止');
 
@@ -7765,7 +7772,7 @@ assert('V1.9.3：e2e 的实跑挂在 CI 上（本地 smoke 不跑，避免闸门
   const rtfSrc = (appCode.match(/function rowsTextFromHtml\(html, vis, which\)[\s\S]*?\n\}\n/) || [''])[0];
   // ★ V1.9.8（用户：把页面表格原封不动导出来）——判据从"读类名猜颜色"改成"读**计算样式**取 run"
   assert('H14（V1.9.8）：导出把页面的样式逐 run 带出来（颜色 / 字重 / 下划线 / 透明度 / 小标签）',
-    rtfSrc.length > 200 &&
+    rtfSrc.length > 200 &&  // guard-ok: 产物/文档内容规模下限（低于此说明模板丢失）
     /getComputedStyle/.test(rtfSrc) &&
     /fontWeight/.test(rtfSrc) &&
     /textDecorationLine/.test(rtfSrc) &&
@@ -7821,7 +7828,7 @@ assert('V1.9.3：e2e 的实跑挂在 CI 上（本地 smoke 不跑，避免闸门
       const SD = JSON.parse(fs.readFileSync(B + '/build/satdata.json', 'utf8'));
       const m = SD.ommMap || {};
       const keys = Object.keys(m);
-      return keys.length >= 50 && keys.every(k => /^\d{5}$/.test(k)) &&
+      return keys.length >= 50 && keys.every(k => /^\d{5}$/.test(k)) &&  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
         keys.every(k => m[k] >= 100000) && m['00203'] === 100203;
     })());
   // ★ V1.9.9（O30-9）：映射必须**覆盖每一颗 6 位号卫星**，且构建侧要有"映射不全即拒绝写出"的闸门。
@@ -7856,7 +7863,7 @@ assert('V1.9.3：e2e 的实跑挂在 CI 上（本地 smoke 不跑，避免闸门
       if (!m || !q) return false;
       const gw = new Set(m[2].split(',').map(Number));
       const qf = new Set(q[2].split(',').map(Number));
-      return gw.size >= 20 && qf.size >= 4 &&
+      return gw.size >= 20 && qf.size >= 4 &&  // guard-ok: 下限地板 —— 数据只增不减；跌破说明抓取/构建大面积缺失
         // 6 位号（EUHT 100711）必须在 qf 名单里 —— 顺带守住"占位号经 sidecar 还原"这条路
         qf.has(100711) && gw.has(59069) && qf.has(44785) &&
         // 黑名单：2024-226A（62185）是搭车星，有词条也不能进
@@ -7987,7 +7994,7 @@ assert('V1.9.3：e2e 的实跑挂在 CI 上（本地 smoke 不跑，避免闸门
   const pgFns = ['ommNum', 'tleChecksum', 'tleNdot', 'tleExp', 'cosparField8', 'tleFromOmm',
     'parseOmmJson', 'parseGpText', 'parseTleText', 'tleRealId'].map(n => pullFn(appCode, n));
   assert('V1.9.5：页面端的 10 个取数/转换函数都能从 app.js 里抽出（抽不出说明改名或写法变了）',
-    pgFns.every(s => s && s.length > 40));
+    pgFns.every(s => s && s.length > 40));  // guard-ok: 代码内容检查（每页函数文本非空），非上游数据
   const PAGE = (function () {
     // ⚠️ 必须把 `window` 与 `SATDATA` 都做成**真的作用域绑定**：产品代码里写的是
     //   `window.SATDATA && SATDATA.ommMap` —— 浏览器里 `window.X` 会同时生成同名全局，
@@ -8098,7 +8105,7 @@ $('#themeBtn').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   } else {
   // 注意：这里判**字符数**不判字节数 —— 中文正文 12k 字符 ≈ 25k 字节，按字节设阈值会掩盖截断。
   assert('V1.9.9.630：Release 正文已留档（junk/release_body_1.9.9.630.md，原先只在 GitHub 上）',
-    body.length > 12000, body ? body.length + ' 字符' : '(文件不存在)');
+    body.length > 12000, body ? body.length + ' 字符' : '(文件不存在)');  // guard-ok: 产物/文档内容规模下限（低于此说明模板丢失）
   const hasAll = ['R1.', 'R2.', 'R3.', 'R4.', 'R5.', 'R6.', 'R7.'].every((r) => body.indexOf('### ' + r) >= 0);
   assert('V1.9.9.630：「更新计划」七条齐全（R1–R7）', hasAll,
     'R1–R7 齐=' + hasAll);

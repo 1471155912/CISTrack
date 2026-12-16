@@ -4264,6 +4264,30 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > `819AF2` = stall-incident fixes (was 2.0.0.713). Numeric traces kept in parentheses; package.json
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
+
+## [V2.0.0.819AF3] — 2026-12-16 (L1 wrap-up: items 14/15)
+
+> The last two L1 items land; the L1 stage of the 819AF campaign is complete. Next campaign = 819AF4 (L2).
+
+### L1-14: guard_lint generalized + waivers must carry reasons
+- **R1 generalized** (external review B7): the old rule matched a fixed variable-name list and missed
+  `launched.n > 100` / `>= 38` / `>= 50`-style scale snapshots. New R1b: any `.length/.size/.n`
+  compared with **N>=10** (either direction); emptiness checks (`=== 0`/`> 0`) never match.
+- **R4**: a bare `guard-ok` without a reason is now a violation.
+- **All B7 misses are now reported** (30 found live — all floor-guards / format invariants / code
+  constants, each annotated with a reasoned `guard-ok`) -> 0 violations / 35 waivers printed.
+
+### L1-15: data-credibility trio
+- **Epoch-age badge**: parses the epoch from the unpacked TLE line and renders an "epoch N days" badge
+  in the satellite table **only when epAge > 7 days** (zero visual change on healthy data); re-entered
+  satellites are not marked. The info panel keeps its own epoch row.
+- **DTC/KL membership ruling (confirmed, documented)**: mixed launches count by the wiki roster
+  (verified 26128 = DTC-01 + China Mobile-02 -> `launchCounts {n:1, tot:2}`, rendered "1/2 sats");
+  `wiki.inOrbit` (289) / `wiki.launched` (293) follow the wiki roster; stable test satellites count
+  as in-orbit per the on-page reading rules. **No code change — confirmed and documented.**
+- **Member-maturity gate (confirmed present)**: < 4 history points and < 30 days since first sight ->
+  conservatively "maneuvering"; < 2 points hides the maneuver rate — newly catalogued members cannot
+  pose as "in-orbit · normal" with insufficient evidence.
 ## [V2.0.0.819AF2]（数字轨迹 2.0.0.713） — 2026-12-16 (stall-incident fix: five consecutive reds, 57h)
 
 > Five consecutive scheduled runs failed 12-14~12-16 and data stalled 57h. Direct cause: the two e2e

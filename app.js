@@ -19,13 +19,26 @@ var COAST = window.COAST_DATA || [];
 //   并修掉了它下面的四个真缺陷（lsqRateDay 分母退化、已再入伪在轨数据、
 //   la/abn 漏白名单、en 漏 build()）。**旧版本的判读口径与新版本不完全等价**，
 //   所以按语义化版本的原则升主版本号，而不是继续在 1.9.x 上打补丁。
-var VERSION = 'V2.0.0.819AF2';         // ★ 819AF 系列（用户定稿）：大范围改动的特殊版本号          // 页脚版本号，后续更新在此改动
+var VERSION = 'V2.0.0.819AF3';         // 819AF3 = L1 收尾（guard_lint 判据泛化 R1b/R4 + 历元年龄徽标）         // ★ 819AF 系列（用户定稿）：大范围改动的特殊版本号          // 页脚版本号，后续更新在此改动
 
 // ---------------------------------------------------------------- V1.3.7：TLE 分组差分解码
 // 构建脚本按发射批次（COSPAR 前缀）把「名称+两行要素」压成公共模板 + 每颗星的差异串，
 // 这里在启动时还原成 {name,id,c,l1,l2}，后续所有代码照旧，不必知道压缩这件事。
 // 运行时联网刷新拿到的本来就是完整 TLE，直接跳过。
 var B64C = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+// ★★ 2026-12-16（L1-15·外部调研 F1）：**历元年龄** —— 从完整 TLE 第一行解析历元并换算天数。
+//   背景（外部调研报告 F1）："不再把 65 天前的历元当实时位置"——历史库差分串解出的 TLE，
+//   其历元可能远旧于页面"数据更新时间"（后者只反映抓取时间，不反映**这颗星**的要素新鲜度）。
+//   落点：06 卫星表格名称后徽标（**仅 epAge > 7 天时渲染**——正常数据下画面零变化）；
+//   信息窗的"更新历元"行已有一手时间 ✓（此处是表格侧的补充哨兵）。
+function epAgeDays(l1) {
+  if (!l1 || l1.length < 32) return null;
+  const m = /^1 \s*\d{5}[A-Z\s]\s*(\d{2})(\d{3}\.\d+)/.exec(l1.slice(0, 32));
+  if (!m) return null;
+  const y = +m[1] < 57 ? 2000 + +m[1] : 1900 + +m[1];
+  return Math.max(0, Math.floor((Date.now() - (Date.UTC(y, 0, 1) + (+m[2] - 1) * 86400000)) / 86400000));
+}
+
 function unpackSat(s, tpls) {
   var tpl = tpls && tpls[s.c.slice(0, 5)];
   if (!tpl || s.l1) return s;                       // 没有模板（或已是完整要素）→ 原样返回
@@ -4153,10 +4166,18 @@ function satRowHtml(r) {
   var nameCell = wk.u
     ? '<a class="sat-link wiki-link" href="' + escUrl(wk.u) + '" target="_blank" rel="noopener" title="' + wTitle + '">' + esc(r.name) + '</a>'
     : '<span class="sat-plain" title="' + (LANG === 'en' ? 'No wiki article for this satellite or batch' : '卫星百科暂无该星/该批次的词条') + '">' + esc(r.name) + '</span>';
+  // ★ L1-15：历元年龄徽标 —— **仅 epAge > 7 天时渲染**（正常数据下画面零变化，
+  //   符合"不改变现有画面表现形式"口径）；已再入（r.gone）不标（已离轨无"实时"可言）。
+  var epAge = r.gone ? null : epAgeDays(s.l1);
+  var epBadge = (epAge !== null && epAge > 7)
+    ? ' <span class="ep-badge" title="' + (LANG === 'en'
+        ? 'TLE epoch of this satellite is ' + epAge + ' days old - orbit shown may be stale'
+        : '这颗星的 TLE 历元已 ' + epAge + ' 天未更新，所示轨道可能滞后') + '">历元 ' + epAge + ' 天</span>'
+    : '';
   return '<tr data-idx="' + s.idx + '" class="' + (sel && !r.gone ? 'focused' : '') +
     (r.gone ? ' gone' : '') + (goneFocus ? ' gone-focus' : '') + '">' +
     // ★ V1.9.8（用户口径）：名称列**去掉毫无用处的色块**（表格与导出图都去；信息窗保留）
-    '<td class="lname">' + nameCell + '</td>' +
+    '<td class="lname">' + nameCell + epBadge + '</td>' +
     '<td class="norad-cell"><a class="norad-link" href="' + SATCAT(r.norad) + '" target="_blank" rel="noopener" title="Satcat · ' + r.norad + '">' + r.norad + '</a></td>' +
     // ★ V1.9.8（用户新增需求）：COSPAR 列，位置在 NORAD 右侧；普通字体、仅加粗（不带颜色/下划线）
     //   ⚠️ 不要套 V()：已再入的星**仍然有** COSPAR，写 `-` 是错的（会多出一个 .no-data，把 8 项守卫打红）

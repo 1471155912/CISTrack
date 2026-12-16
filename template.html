@@ -2167,6 +2167,10 @@ html[data-theme="light"] .res-fail { color:#c72929; }
 /* V1.9.1（A10）：已再入的 8 项轨道要素显示为 `-`（**无数据态**：不用 0、不用上一帧的值）。
    用 ASCII 连字符 + 弱化色，与「—」（em dash，表示"本来就没有这项数据"）区分开。 */
 .no-data { color:var(--faint); }
+/* ★ 2026-12-16（L1-15）：历元年龄徽标 —— 仅 epAge > 7 天时由 JS 渲染，正常数据下不出现 */
+.ep-badge { display:inline-block; margin-left:6px; padding:0 6px; border-radius:3px;
+  font-size:11px; line-height:18px; color:var(--warn-ink,#b45309); background:rgba(180,83,9,.12);
+  border:1px solid rgba(180,83,9,.35); }
 /* V1.9.0：发射历史「任务结果」列 —— 在现有染色（成功/部分成功/失败各自的颜色）基础上**再加粗** */
 #launchTable td.lres, #launchTable td.lres * { font-weight:700; }
 

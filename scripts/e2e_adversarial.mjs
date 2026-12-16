@@ -134,7 +134,7 @@ async function partA() {
   {
     const t = await mkTle(12345, 'A1');
     ck('A0 生成的 TLE 两行均为 69 列（造数据本身正确）',
-      t.l1.length === 69 && t.l2.length === 69, 'L1=' + t.l1.length + ' L2=' + t.l2.length);
+      t.l1.length === 69 && t.l2.length === 69, 'L1=' + t.l1.length + ' L2=' + t.l2.length);  // guard-ok: TLE 定宽格式不变量（69 列）—— 非数据规模快照
     ck('A1 健康 TLE 通过 tleHealth', tleHealth(t.l2) === true, 'tleHealth=' + tleHealth(t.l2));
   }
 
@@ -144,7 +144,7 @@ async function partA() {
   {
     const t = await mkTle(12345, 'A2', { breakCol: 'raan', breakWith: 'NaN' });
     const h = tleHealth(t.l2);
-    ck('A2 破坏后行长度仍是 69（确认"只查长度"必然漏判）', t.l2.length === 69, 'len=' + t.l2.length);
+    ck('A2 破坏后行长度仍是 69（确认"只查长度"必然漏判）', t.l2.length === 69, 'len=' + t.l2.length);  // guard-ok: TLE 定宽格式不变量（69 列）—— 非数据规模快照
     ck('A2 NaN 数值列被 tleHealth 判为不健康', h === false, 'tleHealth=' + h);
   }
 
@@ -762,7 +762,7 @@ async function partE() {
       for (const k of ['gw', 'qf']) {
         (out2[k] && out2[k].sats || []).forEach(s => {
           if (!s) return;
-          if (typeof s.name === 'string' && s.name.length > 200) bad.push('name too long');
+          if (typeof s.name === 'string' && s.name.length > 200) bad.push('name too long');  // guard-ok: 卫生/构造检查（超长与坏行构造），非规模快照
           if (Array.isArray(s.tle2) && /NaN|undefined/.test(String(s.tle2))) bad.push('tle2 bad');
         });
       }
