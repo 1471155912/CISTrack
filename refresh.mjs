@@ -920,8 +920,12 @@ for (const key of ['gw', 'qf']) {
         ' 颗: HTTP ' + r.status + (r.err ? ' ' + r.err : '') + '（整批，未回退：主机熔断中）');
       continue;
     }
-    if (batchArr === null) {
-      // ★ 响应不是合法 JSON（HTTP 200 但内容异常）→ 回退逐颗（单颗可能成功）
+    if (batchArr === null || batchArr.length === 0) {
+      // ★ 响应异常**或整批空数组** → 回退逐颗（单颗可能成功）。
+      // ★ 2026-12-16（停更事故二次发现）：CelesTrak 对**批量 CATNR** 在限流时会返回
+      //   200 + 空数组 —— 原逻辑把它当"合法空回执"→ 81 颗全部记"上游查无此星"
+      //   （正常空回执）→ ommErr=0 → 结果导向误判"数据完整" → OUTCOME=ok **假绿**
+      //   （实测：S1 全失败熔断、新鲜度贴线 2.90 天，却报成功）。逐颗单查能拿真数据。
       for (const o of ommBatch) {
         if (budgetOut()) break;
         r = await get(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${o.norad}&FORMAT=json`, 3);
@@ -1258,14 +1262,22 @@ if (NET_ISSUES.length) {
     } catch (e) { return false; }
   };
   const gwN = cntOf('ct_hulianwang.tle'), qfN = cntOf('ct_qianfan.tle');
-  const intact = gwN >= 400 && qfN >= 400 &&
+  // ★★ 2026-12-16（假绿事故二次发现）：**S1 主源必须至少拿到一份** —— 实测 S1 全失败
+  //   （熔断 0 份）+ S5 批量空响应被记成"查无此星 81 颗" → ommErr=0 → 旧判据全部通过
+  //   → OUTCOME=ok，而那轮**一颗数据都没刷新**（新鲜度贴线 2.90 天）。条数/历元是
+  //   "存量"指标，量不出"本轮增量为零"；S1 份数才是"本轮有没有取到东西"的判据。
+  const s1ok = ((report.gw && report.gw.from && report.gw.from.group) || 0) >= 1 &&
+               ((report.qf && report.qf.from && report.qf.from.group) || 0) >= 1;
+  const intact = gwN >= 400 && qfN >= 400 && s1ok &&
                  freshOf('ct_hulianwang.tle') && freshOf('ct_qianfan.tle') && ommErr === 0;
   if (intact) {
     console.error('⚠️ **结果导向判定：数据完整**（gw ' + gwN + ' 条 / qf ' + qfN + ' 条、历元新鲜、S5 零失败）' +
       '→ 降级为告警（OUTCOME=degraded），**不再阻断本轮**。');
     if (process.exitCode === 7) process.exitCode = 0;
   } else {
-    console.error('   结果导向判定：数据**不完整**（gw ' + gwN + '/400、qf ' + qfN + '/400、历元新鲜=' +
+    console.error('   结果导向判定：数据**不完整**（gw ' + gwN + '/400、qf ' + qfN + '/400、S1 主源份数 gw=' +
+      ((report.gw && report.gw.from && report.gw.from.group) || 0) + '/qf=' +
+      ((report.qf && report.qf.from && report.qf.from.group) || 0) + '、历元新鲜=' +
       [freshOf('ct_hulianwang.tle'), freshOf('ct_qianfan.tle')].join('/') + '、S5 真失败=' + ommErr + '）→ 维持非零退出。');
     console.error('   已以非零码（7）结束。排查：`curl -sSI "<上面的 URL>"`。');
     if (process.exitCode !== 6) process.exitCode = 7;
