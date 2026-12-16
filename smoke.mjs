@@ -271,7 +271,9 @@ assert('卫星表已渲染 9~10 行（按行单元分页）', rows() >= 9 && row
 // ★ V1.9.9.630：版本号可以是**三段或四段**（本轮起用 `V1.9.9.630` 这种四段式来标记"某一基线之上的
 //   修复批次"）。原正则写死三段 → 四段式会**整条读不出来**，于是这条断言连同下面"页脚含版本号"、
 //   "README 徽章与 app.js 一致"一起假 FAIL（实测 3 条）。这里放宽为 `(?:\.\d+){2,3}`。
-const _VER = (/var VERSION = '(V\d+\.\d+\.\d+(?:\.\d+)?)'/.exec(appSrc) || [])[1];
+// ★ 2026-12-16：版本号进入 **819AF 系列**（用户定稿：大范围改动的特殊版本号，
+//   第四段可含字母，如 `V2.0.0.819AF2`）—— 第四段正则从纯数字放宽为字母数字。
+const _VER = (/var VERSION = '(V\d+\.\d+\.\d+(?:\.[0-9A-Za-z]+)?)'/.exec(appSrc) || [])[1];
 assert('版本号可从 app.js 读出（形如 V1.9.0）', !!_VER, _VER);
 assertDoc('页脚显示 CISTrack + 版本号', /CISTrack/.test($('#footCopy').textContent) && $('#footCopy').textContent.includes(_VER), $('#footCopy').textContent);
 assertDoc('页脚 B 站链接是橙色主题', /#footLink/.test(tpl) && /#ff8c1a/.test(tpl));
@@ -735,7 +737,8 @@ assert('仓库 README 同步用新表述', /\*\*地图仅为粗略的地球大�
 //   这条断言是"漏跑 release 也想推"时的兜底闸门。
 {
   // ★ V1.9.9.630：版本号允许三段或四段（见上面 _VER 处的说明），三处正则一起放宽。
-  const VM = '([0-9]+\\.[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)';
+  // ★ 2026-12-16：第四段进入 819AF 系列（可含字母）—— VM/ver/badgeRe 全部跟随。
+  const VM = '([0-9]+\\.[0-9]+\\.[0-9]+(?:\\.[0-9A-Za-z]+)?)';
   const ver = (fs.readFileSync(B + '/app.js', 'utf8').match(new RegExp('var VERSION\\s*=\\s*\'V?' + VM + '\'')) || [])[1];
   const rdZh = fs.readFileSync(B + '/README.md', 'utf8');
   const rdEn = fs.readFileSync(B + '/README.en.md', 'utf8');
@@ -761,7 +764,7 @@ assert('仓库 README 同步用新表述', /\*\*地图仅为粗略的地球大�
   //   于是这条判据在每个正常版本上都会报红（假红）。脏值 `1.9.9.630.630.630` 的
   //   可靠特征是**段数超过 4**，只留这一条。
   const segCheck = (rd) => {
-    const m = /badge\/version-([0-9][0-9.]*)-/.exec(rd);
+    const m = /badge\/version-([0-9A-Za-z][0-9A-Za-z.]*)-/.exec(rd);
     if (!m) return { ok: false, why: '无徽章' };
     const segs = m[1].split('.');
     return { ok: segs.length <= 4, why: m[1] + '（' + segs.length + ' 段）' };
@@ -5867,7 +5870,12 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
             if (!/var VERSION/.test(ln)) return;
             if (/^\s*(\/\/|\*)/.test(ln)) return;                 // 注释不算
             // 该行确实在**解析**版本号（有捕获组），却没允许第四段 → 记为不合规
-            if (/\[[\s\S]*\]/.test(ln) && /\\\.\\d\+/.test(ln) && !/\(\?:\\\.\\d\+\)\?/.test(ln)) {
+            // ★ 2026-12-16：合规形态放宽为"数字或字母数字的第四段"（819AF 系列）。
+            // ★ 2026-12-16：合规形态两种——纯数字第四段 (?:\.[0-9]+)? 或 819AF 系列
+            //   (?:\.[0-9A-Za-z]+)?（字符串 includes 判定，不再玩正则转义）。
+            const hasNum4 = ln.includes('(?:\\.[0-9]+)?');
+            const hasAlpha4 = ln.includes('(?:\\.[0-9A-Za-z]+)?');
+            if (/\[[\s\S]*\]/.test(ln) && /\\\.\\d\+/.test(ln) && !hasNum4 && !hasAlpha4) {
               bad.push(file + ':' + (i + 1));
             }
           });

@@ -51,12 +51,16 @@ console.log('产物 ' + before + ' B → ' + ARTIFACT + '（固定链接 CISTrac
 //   于是"只留两份"的裁剪对它完全失效（旧的三段式反而因为排在前面被一直保留）。
 //   ⇒ 正则放宽为可选的第四段，排序键补上第四段（缺省按 0 处理）。
 {
-  const re = /^CISTrack_v(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?\.html$/;
+  // ★ 2026-12-16：第四段进入 **819AF 系列**（可含字母，如 `2.0.0.819AF2`）——
+  //   正则放宽；排序键第四段统一按**字符串比较**（'713' < '819AF2' 字典序成立，
+  //   纯数字段 '712'<'713' 亦成立；段内混合形态不存在——一段要么纯数字要么带字母）。
+  const re = /^CISTrack_v(\d+)\.(\d+)\.(\d+)(?:\.([0-9A-Za-z]+))?\.html$/;
   const cand = fs.readdirSync(ROOT).filter(function (f) { return re.test(f); }).map(function (f) {
     const m = f.match(re);
-    return { f: f, k: [+m[1], +m[2], +m[3], +(m[4] || 0)] };
+    return { f: f, k: [+m[1], +m[2], +m[3], String(m[4] || '')] };
   }).sort(function (a, b) {
-    return (b.k[0] - a.k[0]) || (b.k[1] - a.k[1]) || (b.k[2] - a.k[2]) || (b.k[3] - a.k[3]);
+    return (b.k[0] - a.k[0]) || (b.k[1] - a.k[1]) || (b.k[2] - a.k[2]) ||
+           (String(b.k[3]) > String(a.k[3]) ? 1 : String(b.k[3]) < String(a.k[3]) ? -1 : 0);
   });
   const drop = cand.slice(2);
   drop.forEach(function (d) {
@@ -74,7 +78,11 @@ console.log('产物 ' + before + ' B → ' + ARTIFACT + '（固定链接 CISTrac
     const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
     const old = pkg.version;
     if (old !== VER) {
-      pkg.version = VER;
+      // ★ 2026-12-16：F 系列版本（如 `2.0.0.819AF2`，第四段含字母）不是合法 semver，
+      //   package.json 写 **预发布形态** `2.0.0-819AF2`（npm 合法且保留 F 号可读性）。
+      //   产品版本号以 app.js VERSION / 产物文件名 / CHANGELOG 为准（三处一致）。
+      pkg.version = /^\d+\.\d+\.\d+(?:\.\d+)?$/.test(VER) ? VER
+        : (VER.replace(/\.[^.]+$/, '') + '-' + VER.split('.').pop());
       if (pkg.devDependencies && pkg.devDependencies.playwright) delete pkg.devDependencies.playwright;
       fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
       console.log('package.json 版本: ' + old + ' → ' + VER);
@@ -105,7 +113,7 @@ console.log('产物 ' + before + ' B → ' + ARTIFACT + '（固定链接 CISTrac
 //   才能暴露，所以下面同时补了 release.mjs 自己的幂等自检 + smoke 的"段数合法"断言。
 //   修法：允许**可选第四段**，且整段必须整体匹配（不能只吃前三段留尾巴）。
 {
-  const BADGE_RE = /(img\.shields\.io\/badge\/version-)([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)/g;
+  const BADGE_RE = /(img\.shields\.io\/badge\/version-)([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9A-Za-z]+)?)/g;
   ['README.md', 'README.en.md'].forEach(function (f) {
     const p = path.join(ROOT, f);
     try {

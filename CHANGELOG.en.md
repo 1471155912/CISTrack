@@ -10,7 +10,7 @@ The version is written in the footer (`CISTrack · Vx.y.z`), and the bottom bar 
 
 ---
 
-## [V2.0.0.711] — 2026-12-13 (L0 urgent-fix round)
+## [V2.0.0.819AF]（数字轨迹 2.0.0.711） — 2026-12-13 (L0 urgent-fix round)
 
 > Implements the L0 layer (8 items) of the 2026-12-13 external read-only audit, after verifying each
 > finding, with a **fault-injection acceptance on real CI**.
@@ -4254,7 +4254,17 @@ map coverage area redone; map zoom; section numbering aligned; globe visibility 
 The first deliverable version: main title rewritten; rocket links added to the launch-batch table; the footer byline; **opening the page refreshes the orbital elements online**
 (falling back to the built-in snapshot on failure, with no loss of functionality); three responsive breakpoints.
 
-## [V2.0.0.713] — 2026-12-16 (stall-incident fix: five consecutive reds, 57h)
+> **Version scheme note (finalized by the operator, 2026-12-16)**: the `819AF` series marks this
+> broad-refactor campaign — `819AF` = L0 (was 2.0.0.711), `819AF1` = L1 (was 2.0.0.712),
+> `819AF2` = stall-incident fixes (was 2.0.0.713). Numeric traces kept in parentheses; package.json
+> uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
+
+> **Version scheme note (finalized by the operator, 2026-12-16)**: the `819AF` series marks this
+> broad-refactor campaign — `819AF` = L0 (was 2.0.0.711), `819AF1` = L1 (was 2.0.0.712),
+> `819AF2` = stall-incident fixes (was 2.0.0.713). Numeric traces kept in parentheses; package.json
+> uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
+
+## [V2.0.0.819AF2]（数字轨迹 2.0.0.713） — 2026-12-16 (stall-incident fix: five consecutive reds, 57h)
 
 > Five consecutive scheduled runs failed 12-14~12-16 and data stalled 57h. Direct cause: the two e2e
 > scripts added to CI in L1-13 require jsdom, but `npm ci` lived inside the smoke step five steps later
@@ -4283,7 +4293,7 @@ The first deliverable version: main title rewritten; rocket links added to the l
 - CHANGELOG bilingual glue fixed: 711/712 headings were glued onto separator lines / the previous
   paragraph tail (insertions whose block lacked a leading newline), breaking the bilingual count
   assertion -> 55/55 aligned.
-## [V2.0.0.712] — 2026-12-14 (L1 round: items 9-13)
+## [V2.0.0.819AF1]（数字轨迹 2.0.0.712） — 2026-12-14 (L1 round: items 9-13)
 
 > Lands external-review items 9-13, plus two root fixes for the local task found during L0 wrap-up.
 
