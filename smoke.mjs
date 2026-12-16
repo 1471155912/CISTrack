@@ -3906,8 +3906,21 @@ assert('V1.8.0（需求16）：章节「默认设置」把本章视图回出厂�
       k3.setClimbPick('b:' + raisK);
       tx = k3.climbTextsNow();
       const gotRais = datesAt(tx);
-      assert('V1.9.5（H10 ③b）：升轨中 → **只有开始线**一条',
-        gotRais.length === 1 && gotRais[0] === k3.climbDateFmt(pubOf[raisK][0] * DAY3), gotRais.join(','));
+      // ★ V2.0.0.713：判据改为**与发布数据自洽**（外部调研四写法之"从数据反推"）——
+      //   旧断言写死"只有一条"：V1.9.5 时代批次图的竖线只有 b[k] 批线；R13 多线 + 单星
+      //   相位聚合后，竖线 = 该批**每颗已判出相位的星**的开始线（climbPhaseNow 优先
+      //   m[lk]、无则 b[k]）。12-16 数据下 26253 批内两颗新星判出相位 → 两条线，
+      //   旧断言红（写死条数 = 数据快照，与 2026-10-15 负差教训同坑）。
+      //   新判据：竖线集合 == m[k].s（m 存在时）或 b[k][0]（m 缺失时），且**无结束线**。
+      assert('V1.9.5（H10 ③b）：升轨中 → 竖线 = 该批已判出相位的星的开始线集合，无结束线',
+        (function () {
+          const mm = k3.climbPubM(raisK);
+          const expArr = (mm && mm.s && mm.s.length)
+            ? mm.s.map(x => k3.climbDateFmt(x * DAY3))
+            : [k3.climbDateFmt(pubOf[raisK][0] * DAY3)];
+          const got = gotRais.slice().sort(), exp = expArr.slice().sort();
+          return got.length === exp.length && got.every((d, i) => d === exp[i]);
+        })(), gotRais.join(','));
       // ④ 直送 / 数据不足 → 一条都没有（动态找真实批次：发布层无条目 + 现算也判不出）
       let noneK = null;
       for (const k of liteKeys) {
