@@ -3916,6 +3916,30 @@ CISTrack 品牌化；信息窗改版（「近地点 × 远地点」合并为一�
 > package.json 因 npm semver 约束写预发布形态 `2.0.0-819AF2`。后续大范围改动轮 = 819AF3。
 
 
+## [V2.0.0.819AF4] — 2026-12-21（L2 第一轮：wiki.json 单写者 + data-warn 自动关闭）
+
+> 819AF4 开始进入 L2 阶段。本轮 = 执行清单 **#19 + #21**（用户选定，按推荐顺序 21→19 先做）。
+
+### L2-19：wiki.json 单写者（build.mjs 不再回写仓库根）
+- **新格局**：仓库根 `wiki.json`（页面运行时 fetch `./wiki.json` 那份，Pages 直接部署仓库根）
+  的**唯一写者 = 本地任务链**（fetch_wiki.mjs / fetch_wiki_cards.mjs，家庭网络出口）。
+  build.mjs 删除整段"build/wiki.json → 根目录"回写（含三重不倒退守卫），保留
+  wikiCounts/wikiAsOf/wikiFieldsOk 做**只读健全性校验**（残缺/过期只警告、不写文件）。
+- **为什么必须**：旧回写路径虽有三重守卫（2026-10-10/10-17 两次事故后加），但守卫只能拦
+  **倒退**，拦不住"构建侧派生字段（cards 状态等）微变 → CI 提交 → **重置 wiki 看门狗时钟**"。
+  单写者后"wiki.json 最后提交"语义纯粹 = 文章统计最后一次成功抓取，看门狗可靠。
+- **配套守卫改写**（smoke）：防回归守卫（build.mjs 出现任何写根 wiki.json 的路径即红）、
+  只读校验存在性、**根 wiki.json 字段完整性**（单写者后它是页面运行时唯一数据源）；
+  原"root === build/wiki.json 同步"断言退役（两者允许不同步，语义见上）。
+- mkdata 照旧产出 build/wiki.json（产物内嵌兜底 + cards 状态审计），不改动。
+
+### L2-21：data-warn Issue 数据恢复后自动关闭（修"只开不关"）
+- **事故**：12-16 TLE 看门狗开的 53h 停更 Issue（#3），数据 12-18 恢复后一直挂着（5 天）。
+- **修复**：update-tle.yml 两个看门狗步骤各加**自动关闭段**——走到"未进报警窗"分支时
+  （TLE ≤30h / wiki ≤72h），关闭**本链路标题前缀**的 open data-warn Issue（带评论说明）；
+  `|| echo skip` 容错网络抖动，不因关闭失败误红。>48h/>120h 判红分支不受影响。
+- 验证：推送后手动 `workflow_dispatch`，应看到 Issue #3 被自动关闭。
+
 ## [V2.0.0.819AF3.1] — 2026-12-21（本地任务补丁轮：push-first 缺口 + wiki 看门狗）
 
 > 819AF3 之后的 bug 修复小版本（819AF4 仍保留给 L2 大范围改动轮）。

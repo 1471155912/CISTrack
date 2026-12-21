@@ -490,6 +490,16 @@ jobs:
             gh issue create --title "$TITLE" --label data-warn --body "Repository TLE was last committed ${AGEH}h ago. Watch the next scheduled run; the issue stays open until data lands."
             echo "::warning::仓库 TLE 数据 ${AGEH}h 未更新（30-48h 观察窗）—— 已开 data-warn Issue"
           fi
+          # ★ 819AF4（2026-12-21）：数据恢复后**自动关闭**对应告警 —— 此前"只开不关"，
+          #   12-16 开的 TLE 53h Issue 在数据 12-18 恢复后一直挂着（挂了 5 天没人关）。
+          #   关闭条件：本步走到这里 = AGEH ≤ 30h（>48h 已 exit 1、观察窗不开新 Issue）。
+          #   只关**本链路**前缀的 Issue，避免误关 wiki 侧的 data-warn。
+          { gh issue list --label data-warn --state open --json number,title \
+              --jq '.[] | select(.title | startswith("CISTrack TLE data not updated")) | .number' \
+            | while read -r n; do
+                gh issue close "$n" --comment "TLE data landed (last data commit ${AGEH}h ago); auto-closing this alert." || true
+              done
+          } || echo "auto-close skipped (gh issue list failed; will retry next run)"
 
       - name: wiki 看门狗（wiki.json 提交 >72h → data-warn Issue；>120h 判红）
         # ★ 2026-12-21（819AF3.1）：wiki 统计（wiki.json / wiki_launches.json）只能由
@@ -520,6 +530,14 @@ jobs:
             gh issue create --title "$TITLE" --label data-warn --body "wiki.json was last committed ${AGEH}h ago. Watch the next local runs; the issue stays open until wiki data lands."
             echo "::warning::wiki.json ${AGEH}h 未更新（72-120h 观察窗）—— 已开 data-warn Issue"
           fi
+          # ★ 819AF4（2026-12-21）：wiki 数据恢复后自动关闭本链路告警（与 TLE 看门狗同一约定）。
+          #   走到这里 = AGEH ≤ 72h（>120h 已 exit 1、观察窗不开新 Issue）。
+          { gh issue list --label data-warn --state open --json number,title \
+              --jq '.[] | select(.title | startswith("CISTrack wiki data not updated")) | .number' \
+            | while read -r n; do
+                gh issue close "$n" --comment "wiki data landed (last wiki.json commit ${AGEH}h ago); auto-closing this alert." || true
+              done
+          } || echo "auto-close skipped (gh issue list failed; will retry next run)"
 
       - name: 上传冒烟日志（失败时留证）
         if: failure()

@@ -125,9 +125,16 @@ fs.writeFileSync(out, html, 'utf8');
 console.log('written', out, fs.statSync(out).size, 'bytes');
 console.log('placeholders left:', (html.match(/<!--INJECT/g) || []).length);
 
-// V1.4.0：把 wiki.json 复制到 HTML 同级目录 —— 只要这两个文件一起发布，
-// 页面打开就会自动读 wiki.json 覆盖顶部词条计数（只改 JSON 里的数字、不必重建 HTML）。
-// ★ V1.9.1：加**"不倒退"守卫** —— 详见下面 wikiCounts 的注释（这文件是"双身份"的）。
+// ★ 819AF4（L2-19，2026-12-21）：wiki.json **单写者** —— build 不再回写仓库根。
+//   仓库根 wiki.json（页面运行时 fetch './wiki.json' 的那一份，Pages 直接部署仓库根）
+//   的**唯一写者 = 本地任务链**（fetch_wiki.mjs / fetch_wiki_cards.mjs，家庭网络出口）。
+//   CI/本地构建只把词条统计打进产物内部（mkdata → satdata 内嵌兜底），根文件不碰。
+//   为什么必须单写者：旧"回写 + 不倒退守卫"时代，守卫只能拦**倒退**，拦不住
+//   "构建侧派生字段（cards 状态等）微变 → 提交 → **重置 CI wiki 看门狗的时钟**"——
+//   看门狗要测的是"文章统计最后一次成功抓取"，被构建提交一冲语义就不纯了。
+//   2026-10-10 / 10-17 两次"陈旧产物覆盖已发布数据"事故的回写路径也随之消失。
+//   下面保留 wikiCounts/wikiAsOf/wikiFieldsOk 做**只读健全性校验**（警告不写文件）：
+//   build/wiki.json 字段残缺或比根目录旧 → 只是构建侧快照过期，不影响根文件。
 function wikiCounts(o) {
   try {
     return ['gw', 'qf'].reduce(function (a, k) {
@@ -150,56 +157,38 @@ function wikiAsOf(o) {
     }, '');
   } catch (e) { return ''; }
 }
+const wikiFieldsOk = o => {
+  try {
+    return ['gw', 'qf'].every(k => {
+      const c = o && o[k];
+      return !!c && typeof c.asOf === 'string' && !!c.asOf
+        && c.launched && typeof c.launched.n === 'number' && isFinite(c.launched.n)
+        && c.inOrbit && typeof c.inOrbit.n === 'number' && isFinite(c.inOrbit.n);
+    });
+  } catch (e) { return false; }
+};
+// —— 819AF4：只读健全性校验（**不再写任何文件**）——
+//   build/wiki.json 仍是 mkdata 的输出快照（产物内嵌兜底 + cards 状态审计用），
+//   但它与仓库根 wiki.json 的关系从"回写候选"降级为"对照参考"：
+//   根文件由本地任务链独家写入，构建侧快照过期属正常（下一班 mkdata 会追上）。
 const wj = `${B}/build/wiki.json`;
+const tgt = `${B}/wiki.json`;
 if (fs.existsSync(wj)) {
-  const tgt = `${B}/wiki.json`;
-  let skip = false;
-  // ★ V1.9.7（§23.3-d）：**必填字段校验**。
-  //   原来的守卫只比"计数"和"asOf"，对**字段级残缺**完全无感 —— 一次真实风险是
-  //   launched/inOrbit 里的 n 变成 undefined：计数会算成 NaN（比较恒 false）、日期还照样更新，
-  //   于是守卫全绿，页面上「发射 / 在轨」直接变成空值。
-  //   判据只看**页面真的会渲染的那几个字段**：gw/qf 各自的 asOf(string) + launched.n + inOrbit.n(number)。
-  const wikiFieldsOk = o => {
-    try {
-      return ['gw', 'qf'].every(k => {
-        const c = o && o[k];
-        return !!c && typeof c.asOf === 'string' && !!c.asOf
-          && c.launched && typeof c.launched.n === 'number' && isFinite(c.launched.n)
-          && c.inOrbit && typeof c.inOrbit.n === 'number' && isFinite(c.inOrbit.n);
-      });
-    } catch (e) { return false; }
-  };
-  {
-    let a0 = null;
-    try { a0 = JSON.parse(fs.readFileSync(wj, 'utf8')); } catch (e) {}
-    if (!wikiFieldsOk(a0)) {
-      skip = true;
-      console.log('!! wiki.json **拒绝覆盖**：build/wiki.json 的**必填字段不全**（需要 gw/qf 的 asOf + launched.n + inOrbit.n）。');
-      console.log('   处理：先跑 `node mkdata.mjs` 重新生成；若仍如此，检查仓库根 wiki.json 是否被写坏。');
-    }
+  let a = null, b2 = null;
+  try { a = JSON.parse(fs.readFileSync(wj, 'utf8')); } catch (e) {}
+  try { b2 = fs.existsSync(tgt) ? JSON.parse(fs.readFileSync(tgt, 'utf8')) : null; } catch (e) {}
+  if (a && !wikiFieldsOk(a)) {
+    console.log('⚠ build/wiki.json 的**必填字段不全**（gw/qf 的 asOf + launched.n + inOrbit.n）'
+      + '—— 产物内嵌兜底快照不可靠；先跑 `node mkdata.mjs`。仓库根 wiki.json 不受影响（单写者：本地任务链）。');
   }
-  if (!skip && fs.existsSync(tgt) && !process.env.CISTRACK_ALLOW_WIKI_REGRESS) {
-    let a = null, b2 = null;
-    try { a = JSON.parse(fs.readFileSync(wj, 'utf8')); b2 = JSON.parse(fs.readFileSync(tgt, 'utf8')); } catch (e) {}
+  if (a && b2) {
     const na = wikiCounts(a), nb = wikiCounts(b2);
     const sa = wikiAsOf(a), sb = wikiAsOf(b2);
-    if (a && b2 && na < nb) {
-      skip = true;
-      console.log('!! wiki.json **拒绝覆盖**：build/wiki.json 的计数 ' + na + ' < 现有 wiki.json 的 ' + nb +
-        '（疑似 build/wiki.json 过期 —— 先跑 `node mkdata.mjs` 再构建）');
-      console.log('   如确实要下调（例如词条被更正），设 CISTRACK_ALLOW_WIKI_REGRESS=1 或直接改 wiki.json 后跑 mkdata。');
-    } else if (a && b2 && sa && sb && sa < sb) {
-      // ★ V1.9.6：计数没变但日期更旧 = 同样是"用旧数据覆盖新数据"，必须一起拦
-      skip = true;
-      console.log('!! wiki.json **拒绝覆盖**：build/wiki.json 的 asOf ' + sa + ' **早于** 现有 wiki.json 的 ' + sb +
-        '（计数相同所以旧守卫不响，但这是"拿旧统计覆盖新统计"）');
-      console.log('   处理：确认 `node mkdata.mjs` 读到的 wiki.json 是不是最新的（它读仓库根那一份）；'
-        + '如确实要回退日期，设 CISTRACK_ALLOW_WIKI_REGRESS=1。');
+    if (na < nb || (sa && sb && sa < sb)) {
+      console.log('⚠ build/wiki.json（asOf ' + sa + '，计数 ' + na + '）比仓库根 wiki.json'
+        + '（asOf ' + sb + '，计数 ' + nb + '）**旧** —— 产物内嵌兜底快照过期，属正常'
+        + '（根文件已由本地任务更新，下一班 CI 的 mkdata 会追上）。');
     }
-  }
-  if (!skip) {
-    fs.copyFileSync(wj, `${B}/wiki.json`);
-    console.log('copied wiki.json →', fs.statSync(`${B}/wiki.json`).size, 'bytes');
   }
 }
 

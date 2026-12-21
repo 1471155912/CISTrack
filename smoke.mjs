@@ -6618,29 +6618,23 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
   dom3.window.close();
 }
 
-// ---- V1.9.1：wiki.json 的"不倒退"守卫（build.mjs）----
-// wiki.json 是**双身份**文件：既是 mkdata 的输入（抓到的词条统计），又是 build 的输出
-//   （把 build/wiki.json 复制回来）。"只跑 build、没跑 mkdata"时，build/wiki.json 是**上一次**
-//   的陈旧产物 → 复制回去会把源文件倒退成旧值（2026-10-10 实测：257/253 被覆盖回 248/244）。
+// ---- 819AF4（L2-19，2026-12-21）：wiki.json **单写者** ----
+// 仓库根 wiki.json（页面运行时 fetch './wiki.json' 那份，Pages 直接部署仓库根）的
+// **唯一写者 = 本地任务链**（fetch_wiki.mjs / fetch_wiki_cards.mjs）；build 不再回写。
+// 旧的"不倒退守卫"随回写路径一起退役（2026-10-10 / 10-17 两次倒退事故的路径已消失），
+// 改为**只读健全性校验**：build/wiki.json（mkdata 快照）字段残缺或过期 → 只警告不写。
 {
   const bc = fs.readFileSync(B + '/build.mjs', 'utf8');
-  assert('V1.9.1：build.mjs 有 wiki.json "不倒退"守卫（计数变小则拒绝覆盖 + 明确告警）',
-    /function wikiCounts/.test(bc) && /na < nb/.test(bc) && /拒绝覆盖/.test(bc) &&
-    /CISTRACK_ALLOW_WIKI_REGRESS/.test(bc));
-  // ★ V1.9.6：补 **asOf 也不许倒退**。原守卫只比计数，于是"计数相同、日期更旧"会被静默写回
-  //   （2026-10-17 实测：CI 推了 asOf 10-17，本地重建出 asOf 10-15 的同计数文件，build 照抄 → 冲掉 CI 的更新）。
-  //   已实测双向行为：旧 asOf → 拒绝覆盖且 wiki.json md5 不变；正常 → 放行复制。
-  assert('V1.9.6：build.mjs 的 wiki.json 守卫**同时**拦"计数倒退"与"asOf 倒退"',
-    /function wikiAsOf/.test(bc) && /const sa = wikiAsOf\(a\), sb = wikiAsOf\(b2\);/.test(bc) &&
-    /sa < sb/.test(bc) && /sa && sb/.test(bc) &&
-    /早于/.test(bc) && /拿旧统计覆盖新统计/.test(bc));
-  // ★ V1.9.7（§23.3-d）：字段必填校验 —— 原守卫只比"计数 + asOf"，对字段级残缺无感：
-  //   launched.n 变 undefined 时计数算成 NaN（比较恒 false）、日期照样更新 → 守卫全绿而页面空值。
-  assert('V1.9.7：build.mjs 对 wiki.json 做**必填字段**校验（gw/qf 的 asOf + launched.n + inOrbit.n）',
+  // 防回归守卫：谁要是把"回写根文件"加回来，这里立刻红。
+  assert('819AF4：build.mjs **不再回写**仓库根 wiki.json（单写者 = 本地任务链；防回归守卫）',
+    !bc.includes('copyFileSync(wj') && !/fs\.writeFileSync\(`\$\{B\}\/wiki\.json/.test(bc),
+    'copyFileSync/writeFileSync 到根 wiki.json 的路径均已移除');
+  // 健全性校验保留：wikiCounts/wikiAsOf/wikiFieldsOk 三个判据函数 + 警告文本。
+  assert('819AF4：build.mjs 对 build/wiki.json 保留**只读健全性校验**（残缺/过期警告，不写文件）',
+    /function wikiCounts/.test(bc) && /function wikiAsOf/.test(bc) &&
     /const wikiFieldsOk = o =>/.test(bc) &&
-    /typeof c\.launched\.n === 'number'/.test(bc) &&
-    /typeof c\.inOrbit\.n === 'number'/.test(bc) &&
-    /必填字段不全/.test(bc));
+    /必填字段不全/.test(bc) && /比仓库根 wiki\.json/.test(bc) &&
+    !/CISTRACK_ALLOW_WIKI_REGRESS/.test(bc));
   // ★ V1.9.7（用户 2026-10-17 提问）：单文件下载后**百科统计也要能更新** ——
   //   原先只认同目录 ./wiki.json，单文件下载后该文件不存在 → 统计永远停在打包值（TLE 却能更新）。
   //   现在三级：./wiki.json → 官方 Pages 的 wiki.json → 内置值。这条守卫钉死"兜底不能被删掉"。
@@ -6649,10 +6643,18 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
     /function applyWikiJson\(j\)/.test(appSrc) &&
     /tryUrl\(WIKI_JSON_URL\)\.then\(function \(ok\)/.test(appSrc) &&
     /return tryUrl\(WIKI_JSON_FALLBACK\)/.test(appSrc));
-assert('V1.9.1：wiki.json 与 build/wiki.json 当前同步（若不同步=守卫拦下过，应先跑 mkdata）',
+  // 819AF4：root wiki.json 现在是页面运行时**唯一**数据源（单写者后 CI 不再碰它）——
+  //   它的字段完整性直接决定访客页面顶部「发射/在轨」计数，必须逐字段验。
+  assert('819AF4：仓库根 wiki.json 字段完整（gw/qf 各自的 asOf + launched.n + inOrbit.n）',
     (function () {
       try {
-        return fs.readFileSync(B + '/wiki.json', 'utf8') === fs.readFileSync(B + '/build/wiki.json', 'utf8');
+        const o = JSON.parse(fs.readFileSync(B + '/wiki.json', 'utf8'));
+        return ['gw', 'qf'].every(function (k) {
+          const c = o && o[k];
+          return !!c && typeof c.asOf === 'string' && !!c.asOf
+            && c.launched && typeof c.launched.n === 'number' && isFinite(c.launched.n)
+            && c.inOrbit && typeof c.inOrbit.n === 'number' && isFinite(c.inOrbit.n);
+        });
       } catch (e) { return false; }
     })());
   assert('V1.9.1：mkdata 输出 wiki.json 的字段顺序与末尾换行都与仓库版一致（否则每次构建都是无意义 diff）',

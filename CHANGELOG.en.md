@@ -4265,6 +4265,40 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
 
+## [V2.0.0.819AF4] — 2026-12-21 (L2 round 1: wiki.json single writer + auto-close data-warn)
+
+> 819AF4 starts the L2 phase. This round = backlog items **#19 + #21** (user-selected,
+> following the recommended order 21→19).
+
+### L2-19: wiki.json single writer (build.mjs no longer writes back to the repo root)
+- **New layout**: the repo-root `wiki.json` (the file the page fetches at runtime via
+  `./wiki.json`; Pages deploys the repo root) has a **single writer = the local task
+  chain** (fetch_wiki.mjs / fetch_wiki_cards.mjs, home-network egress). build.mjs drops
+  the whole "build/wiki.json → root" write-back (with its triple no-regression guards)
+  and keeps wikiCounts/wikiAsOf/wikiFieldsOk as a **read-only sanity check** (missing
+  fields / stale snapshot → warn only, write nothing).
+- **Why it must be single-writer**: the old write-back path, even with three guards
+  (added after the 2026-10-10/10-17 incidents), could only block **regression** — not
+  "build-side derived fields (cards status etc.) change slightly → CI commits →
+  **resets the wiki watchdog clock**". After this change, "last wiki.json commit" means
+  exactly one thing: the last successful article-stats fetch. The watchdog is reliable.
+- **Guard rewrite** (smoke): an anti-regression guard (any path in build.mjs that writes
+  the root wiki.json turns red), existence of the read-only sanity check, and **field
+  completeness of the root wiki.json** (after single-writer it is the page's only runtime
+  data source); the old "root === build/wiki.json in sync" assertion is retired (they may
+  legitimately differ now).
+- mkdata keeps producing build/wiki.json (embedded fallback + cards status audit) — untouched.
+
+### L2-21: auto-close data-warn issues once data recovers (fix "open-only, never closed")
+- **Incident**: the 53h TLE stall issue (#3) opened on 12-16 stayed open for 5 days
+  after data recovered on 12-18.
+- **Fix**: both watchdog steps in update-tle.yml gain an **auto-close section** — when
+  the run reaches the "below alert threshold" branch (TLE ≤30h / wiki ≤72h), open
+  data-warn issues **with this pipeline's title prefix** are closed with an explaining
+  comment; `|| echo skip` tolerates network jitter so a failed close never turns the
+  run red. The >48h/>120h red branches are unaffected.
+- Verification: after pushing, a manual `workflow_dispatch` run should auto-close #3.
+
 ## [V2.0.0.819AF3.1] — 2026-12-21 (local-task patch round: push-first gap + wiki watchdog)
 
 > A bug-fix patch release after 819AF3 (819AF4 is still reserved for the L2 round).
