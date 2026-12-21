@@ -6657,6 +6657,19 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
         });
       } catch (e) { return false; }
     })());
+  // ★★ 819AF5：UA 真实身份守卫 —— cdp.mjs 默认启动参数**不得覆盖 UA**。写死版本号的
+  //   UA 在浏览器自动更新后与 sec-ch-ua Client Hints 自相矛盾 = Turnstile 头号红旗，
+  //   真人点击也陷入认证循环（2026-12-21 实录：Edg/131 谎报 vs 真实 159，36 秒修复验证）。
+  //   判据：文件内每处 `--user-agent=` 都必须出现在**条件展开**（`opt.ua ?`）里；
+  //   且写死的 UA 常量不得复活。opt.ua 显式传入仍允许（CI 等特殊场景）。
+  assert('819AF5：cdp.mjs 默认启动**不覆盖 UA**（真实身份；UA 谎报 = 自相矛盾红旗）',
+    (function () {
+      const s = fs.readFileSync(B + '/scripts/cdp.mjs', 'utf8');
+      const uaLines = s.split('\n').filter(l => l.includes('--user-agent='));
+      const allConditional = uaLines.length > 0 && uaLines.every(l => l.includes('opt.ua ?'));
+      const noConst = !/export const UA\s*=\s*'Mozilla/.test(s);
+      return allConditional && noConst;
+    })(), '每处 --user-agent= 均为 opt.ua 条件展开，写死常量已删除');
   assert('V1.9.1：mkdata 输出 wiki.json 的字段顺序与末尾换行都与仓库版一致（否则每次构建都是无意义 diff）',
     /JSON.stringify\(WIKI_JSON, null, 1\) \+ '\\n'/.test(fs.readFileSync(B + '/mkdata.mjs', 'utf8')));
   // ★ V1.9.1：`history/` 同样要防"陈旧产物覆盖已发布数据"—— 与上面 wiki.json 是**同一类**问题

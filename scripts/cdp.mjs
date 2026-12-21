@@ -42,8 +42,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { tmpRoot } from './tmproot.mjs';
 
-/** 本模块统一使用的 UA（与各脚本原值逐字一致，改它等于改站点看到的东西，别顺手改）。 */
-export const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+// ★★ 819AF5（2026-12-21）：**写死的 UA 常量已删除**（此位置原是 `export const UA =
+//   'Mozilla/5.0 ... Chrome/131.0.0.0 ... Edg/131...'`）。教训见 CHANGELOG V2.0.0.819AF5
+//   §1：写死版本号的 UA 在 Edge 自动更新（131→159）后与 Client Hints 自相矛盾 =
+//   Turnstile 头号红旗，真人点击也陷入认证循环。默认**永远用浏览器真实身份**
+//   （openBrowser 不传 --user-agent）；确需覆盖时由调用方显式传 opt.ua。
+//   smoke 有守卫盯防默认路径悄悄加回 UA 谎报。
 
 // ★ 819AF5（2026-12-21）：wiki 链路四个脚本（fetch_wiki / fetch_wiki_tables /
 //   fetch_wiki_cards / fetch_launch_results）**共享同一个固定 profile** ——
