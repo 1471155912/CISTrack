@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';
-import { openBrowser, waitContent } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'wiki.json');
@@ -41,8 +41,23 @@ const PAGES = [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- 一次抓取
+// ★ 819AF5（2026-12-21）：**headed + 共享 profile + 人工一键兜底**。
+//   背景：12-18/19 起 sat.huijiwiki.com 的 Cloudflare 出现 **Turnstile 交互式验证**
+//   （脚本自动化实测三连挡，且与浏览器是否可见无关）。旧"headless + 临时 profile"
+//   组合在严管期必然 90s 超时 → 每班 give_up（12-19 12:01 起 30 连败的根因）。
+//   新组合：
+//     ① headed 可见窗口 —— Turnstile 对可见窗口放行的概率高得多；
+//     ② profileDir 固定共享（scripts/cdp.mjs `sharedProfileDir`）—— 人工点过一次
+//        验证后 cf_clearance 落在 profile 里，当天后续抓取全自动；
+//     ③ 两轮等待：第一轮短等（cookie 有效 = 窗口一闪而过全自动）；失败则往挑战页
+//        顶部注入**说明横幅**（写清这是 CISTrack 数据任务、要做什么、不操作会怎样）
+//        并进入人工等待窗口（默认 5 分钟，CISTRACK_HUMAN_WAIT_MS 可调）；
+//     ④ 超时放弃 —— 退出码 1，旧数据保留，由 CI wiki 看门狗守底（819AF3.1）。
+const SHARED_PROFILE = sharedProfileDir();
+const HUMAN_WAIT_MS = Number(process.env.CISTRACK_HUMAN_WAIT_MS || 300000);
+
 async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
-  const h = await openBrowser({ tmpRoot: TMPROOT, bootMs: 30000 });
+  const h = await openBrowser({ profileDir: SHARED_PROFILE, headed: true, tmpRoot: TMPROOT, bootMs: 30000 });
   try {
     const { c } = h;
     // 过 WAF：**标题 + 内容探针双判据**（判据细节见 scripts/cdp.mjs `waitContent`）。
@@ -58,12 +73,35 @@ async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
     //   每次能不能成取决于 Cloudflare 那一次要不要先甩个挑战页。
     //   新判据（两条都要满足，缺一不可）：① 标题不像挑战页；② 页面里**真的出现了
     //   infobox-label**（我们要的内容本身）。
-    const w = await waitContent(c, url, {
+    const probe = 'document.body && document.body.innerHTML.indexOf("infobox-label") >= 0';
+    const commonOpt = {
       tries: 1,                                  // 重试由本文件的逐星座循环负责（它有自己的 8s 间隔）
       waitMs: timeoutMs, pollMs: pollMs,
-      contentProbe: 'document.body && document.body.innerHTML.indexOf("infobox-label") >= 0',
+      contentProbe: probe,
       settleMs: 800,
-    });
+    };
+    // 第一轮：短等 —— cf_clearance 仍有效时全自动通过（headed 窗口一闪而过）。
+    let w = await waitContent(c, url, commonOpt);
+    if (!w.ok) {
+      // 第二轮：注入说明横幅（写在挑战页上，防止"弹了个窗不知道要干嘛"），进入人工等待。
+      const humanMin = Math.max(1, Math.round(HUMAN_WAIT_MS / 60000));
+      const banner = '(function(){if(document.getElementById("cistrack-hint"))return "already";'
+        + 'var d=document.createElement("div");d.id="cistrack-hint";'
+        + 'd.style.cssText="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
+        + 'background:#1a6cff;color:#fff;padding:14px 20px;font:15px/1.6 system-ui,sans-serif;'
+        + 'box-shadow:0 2px 10px rgba(0,0,0,.45)";'
+        + 'd.innerHTML="<b>CISTrack 卫星百科数据更新任务</b> — 请在本页完成 Cloudflare 人机验证（通常是一个复选框）。'
+        + '完成后任务会自动继续抓取并关闭本窗口；现在不方便的话什么都不做，约 ' + humanMin
+        + ' 分钟后任务自动放弃，现有数据不受影响。（CISTrack data refresh — please complete the verification above.)";'
+        + 'document.body.appendChild(d);return "injected";})()';
+      console.log('[fetch_wiki] 挑战页未自动通过 — 已在浏览器窗口顶部显示蓝色说明横幅。'
+        + '请在弹出的 Edge 窗口里完成人机验证；本进程最多等 ' + Math.round(HUMAN_WAIT_MS / 1000)
+        + ' 秒，超时自动放弃（现有数据保留，CI wiki 看门狗守底）。');
+      w = await waitContent(c, url, Object.assign({}, commonOpt, {
+        waitMs: HUMAN_WAIT_MS,
+        onChallenge: () => { c.ev(banner).catch(() => {}); },
+      }));
+    }
     if (!w.ok) {
       const len = await c.ev('document.body ? document.body.innerHTML.length : 0').catch(() => 0);
       throw new Error('词条未通过 WAF 验证或内容未渲染（title=' + JSON.stringify(w.title) + '，html 长度 ' + len + '）');

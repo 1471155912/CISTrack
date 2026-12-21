@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';   // ★ V1.9.9（B1）：与 tables 脚本共用同一个**预热过的** profile
-import { openBrowser, waitContent } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'data', 'wiki_cards.json');
 const WIKI_JSON = path.join(ROOT, 'wiki.json');
@@ -131,7 +131,9 @@ function collectTitles() {
 //     · 复用 `fetch_wiki_tables.mjs` 那个**已预热**的 profile —— 实测全新 profile 的首次挑战
 //       耗时 2s~>136s 剧烈波动，而预热过（已存 `cf_clearance`）的首屏 1.6~2.0s。
 //       （profile 在临时目录、不进仓库；两个脚本串行执行，不会抢锁。）
-const PROFILE = path.join(tmpRoot(), 'edge-profile-fetch-wiki-tables');
+// ★ 819AF5：与 tables/fetch_wiki 共享同一 profile（cf_clearance 一次点击全链复用）；
+//   旧名 'edge-profile-fetch-wiki-tables' 弃用。
+const PROFILE = sharedProfileDir();
 let BROWSER = null;      // { c, cleanup }
 const send = (m, p) => BROWSER.c.send(m, p);
 const ev = (expr, aw) => BROWSER.c.ev(expr, aw);

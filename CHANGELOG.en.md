@@ -4265,6 +4265,57 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
 
+## [V2.0.0.819AF5] — 2026-12-21 (L2 round 2: real-browser identity fix — root cause of the Turnstile loop)
+
+> After the watchdog (819AF3.1) and single-writer (819AF4), this round **fixes the fetch
+> pipeline itself**. The user reported the tell-tale symptom first-hand: "after clicking
+> the human verification it got stuck in a verification loop".
+
+### 1. Root cause: spoofed UA contradicting the auto-updated browser (★ key finding)
+- `cdp.mjs` unconditionally overrode `--user-agent` with a **hard-coded constant**
+  (Chrome/131 Edg/131, set back in V1.9.x) — but Edge had **auto-updated** to real
+  version **159** (measured 2026-12-21: ProductVersion 159.0.4402.55). The UA string
+  claimed 131 while the engine and the **sec-ch-ua Client Hints headers** (which cannot
+  be overridden) honestly reported 159: **self-contradictory identity — the most classic
+  anti-automation red flag**.
+- The whole timeline fits: mid-December the auto-update crossed a version boundary,
+  turning "approximately correct" into "obviously lying" → challenges tightened →
+  30+ consecutive failures across Node fetch and CDP → **even a real human click got
+  stuck in "pass → server-side re-scoring → challenge again"** (what gets scored is the
+  browser environment, not the click).
+- **Fix**: by default **do not pass** `--user-agent` (Edge uses its real UA with
+  consistent Client Hints); `opt.ua` remains for explicit override in special cases.
+- **Verified**: the first run after the fix passed in 36 seconds (fresh stats:
+  Xingwang 302/298, Qianfan 280/280) — identical to pre-12-18 behavior.
+
+### 2. headed visible window + four-script shared profile + one-click human fallback
+- `openBrowser` gains `opt.headed`: no `--headless=new/--disable-gpu`, a real visible
+  window; Turnstile is far friendlier to visible windows, and during a loop the user can
+  actually see what is happening.
+- New `sharedProfileDir()`: the four wiki-pipeline scripts (fetch_wiki / tables / cards /
+  launch_results) **share one fixed profile** — one manual verification click feeds the
+  whole chain (bat runs them serially, no lock conflicts; the old
+  'edge-profile-fetch-wiki-tables' is retired).
+- When the challenge does not auto-pass: **a blue explainer banner is injected at the top
+  of the challenge page** (states this is a CISTrack data task, what to click, and what
+  happens if untouched — per the user's request for clear prompts), the wait window
+  defaults to 5 minutes (`CISTRACK_HUMAN_WAIT_MS`), and a timeout gives up safely with
+  existing data preserved.
+- `waitContent` gains an `onChallenge` callback (fires once on first detection, deduped).
+
+### 3. Task de-duplication
+- Windows scheduled task `CISTrack Wiki Update 0000` (Beijing 00:00) **disabled**
+  (reversible at any time via Enable-ScheduledTask); the 12:00 run is kept —
+  challenge prompts now only appear when the user is most likely at the desk.
+
+### 4. Lessons locked in
+- **Always let the browser present its real identity**: overriding UA (especially a
+  pinned version) in an auto-updating environment inevitably becomes a contradiction,
+  and contradiction is the #1 anti-automation scoring flag.
+- When "automation gets blocked", check in order: ① navigator.webdriver;
+  ② **UA vs Client Hints consistency**; ③ profile history & cookies; ④ IP reputation —
+  this round ruled out ④ (the user's daily browser on the same IP works fine).
+
 ## [V2.0.0.819AF4] — 2026-12-21 (L2 round 1: wiki.json single writer + auto-close data-warn)
 
 > 819AF4 starts the L2 phase. This round = backlog items **#19 + #21** (user-selected,

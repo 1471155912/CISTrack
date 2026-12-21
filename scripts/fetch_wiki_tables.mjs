@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';
-import { openBrowser, waitContent } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'data', 'wiki_tables.json');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -68,7 +68,10 @@ const PAGES = [
 //   ⚠️ profile 目录**故意固定且复用**：实测全新 profile 的首次 Cloudflare 挑战耗时
 //      2s ~ >136s 剧烈波动；而这个目录里已存着 `cf_clearance` cookie，首屏 1.6~2.0s。
 //      `fetch_wiki_cards.mjs` 也**共用这同一个目录**（两个脚本串行跑，不抢锁）。
-const PROFILE = path.join(TMPROOT, 'edge-profile-fetch-wiki-tables');
+// ★ 819AF5：profile 统一为 wiki 链路共享目录（scripts/cdp.mjs sharedProfileDir）——
+//   cf_clearance 由 fetch_wiki 的 headed 班次人工点验证后写入，本脚本（headless）
+//   直接复用；旧名 'edge-profile-fetch-wiki-tables' 弃用（旧 cookie 已过期，无损失）。
+const PROFILE = sharedProfileDir();
 const BROWSER = await openBrowser({ profileDir: PROFILE, tmpRoot: TMPROOT, bootMs: 30000 });
 const { c } = BROWSER;
 const send = (m, p) => c.send(m, p);

@@ -40,9 +40,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { tmpRoot } from './tmproot.mjs';
 
 /** 本模块统一使用的 UA（与各脚本原值逐字一致，改它等于改站点看到的东西，别顺手改）。 */
 export const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// ★ 819AF5（2026-12-21）：wiki 链路四个脚本（fetch_wiki / fetch_wiki_tables /
+//   fetch_wiki_cards / fetch_launch_results）**共享同一个固定 profile** ——
+//   cf_clearance cookie 一次人工点击、全链路受益：
+//     · bat 里它们串行执行（wiki 先跑、headed 弹窗点验证；其余复用 cookie），无锁冲突；
+//     · CI 不跑这四个脚本（Cloudflare 挡数据中心 IP），不存在远端并发；
+//     · cookie 失效时由 fetch_wiki 的 headed 横幅重新触发人工点击。
+//   固定路径放 tmpRoot() 下（非系统盘优先，见 tmproot.mjs），绝不放系统盘（1.4-C 教训）。
+//   ⚠️ 换 profile 名 = 丢旧 cookie（2026-12-21 起 tables/cards 旧的 'edge-profile-fetch-wiki-tables'
+//   弃用 —— 里面的 cf_clearance 本来就过期了，无损失）。
+export function sharedProfileDir() {
+  return path.join(tmpRoot(), 'cistrack-edge-shared');
+}
 
 /**
  * ★★ 挑战页判据 —— **全仓库唯一权威**。
@@ -222,8 +236,19 @@ export async function openBrowser(opt = {}) {
   //   （`force: true`：文件不存在不算错。）
   try { fs.rmSync(portFile, { force: true }); } catch (e) {}
 
+  // ★ 819AF5（2026-12-21）：opt.headed —— 可见窗口模式。
+  //   背景：2026-12-18/19 起 sat.huijiwiki.com 的 Cloudflare 从"自动求解的 managed
+  //   challenge"升级为 **Turnstile 交互式验证**（实测三种配置全被挡：headless chromium /
+  //   headed chromium / channel=msedge；挑战页 DOM 含 cf-turnstile）。headless 指纹
+  //   无论怎么换都无法自动通过 —— 唯一可行路径 = **可见窗口 + 用户点一次**。
+  //   headed 与 headless 的差异只有启动参数：不加 --headless=new / --disable-gpu，
+  //   其余（--no-sandbox 等 CI 兼容项）保留 —— 它们在 Windows 桌面上无害。
+  //   ⚠️ headed 会被计划任务以用户身份弹出真实窗口 —— 调用方（fetch_wiki.mjs）负责
+  //   同时打开一个"说明标签页"，把"要做什么、会自动关闭、不操作会怎样"写清楚。
+  const headed = !!opt.headed;
   const args = [
-    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    ...(headed ? [] : ['--headless=new', '--disable-gpu']),
+    '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--mute-audio',
     // 容器/CI：sandbox 用不了（无 CAP_SYS_ADMIN）→ Chrome 静默退出；/dev/shm 只有 64MB → 会崩。
     // 这两条在 Windows 上无害（Chrome 接受但不改变行为），所以本机不受影响。
@@ -232,7 +257,17 @@ export async function openBrowser(opt = {}) {
     '--user-data-dir=' + udd,
     '--remote-debugging-port=' + (useFixedPort ? String(opt.port) : '0'),
     '--window-size=1600,1200',
-    '--user-agent=' + (opt.ua || UA),
+    // ★★ 819AF5 热修（2026-12-21 夜，Turnstile 认证循环的真因）：**默认不再覆盖 UA！**
+    //   旧逻辑无条件 `--user-agent=UA 常量`（写死 Chrome/131 Edg/131）。而 Edge 自动更新后
+    //   真实版本是 **159**（2026-12-21 实测 ProductVersion 159.0.4402.55）——于是
+    //   UA 字符串谎报 131、内核与 sec-ch-ua Client Hints 头如实报 159，**自报身份自相矛盾**
+    //   —— 这是 CF 反自动化最经典的红旗。Turnstile 评分持续拒绝 → 用户点复选框也陷入
+    //   "通过→再评分→再弹"的认证循环（2026-12-21 22:29 实测，用户亲历）。
+    //   这也解释了时间线：UA 常量是 V1.9.x 定的 131，Edge 自动更新跨过版本后
+    //   "近似正确"变"明显说谎"，12 月中旬起挑战全面收紧。
+    //   修法：默认**不传** --user-agent（Edge 用真实 UA + 一致的 Client Hints）；
+    //   opt.ua 仍保留（显式传才覆盖，供 CI 等特殊场景）。
+    ...(opt.ua ? ['--user-agent=' + opt.ua] : []),
     'about:blank',
   ];
   // stderr 不 ignore：浏览器起不来时把它的抱怨带出来，否则只有一句"端口没起来"什么都看不出
@@ -322,6 +357,9 @@ export async function waitContent(c, url, opt = {}) {
   const probe = opt.contentProbe || '';
   const backoff = typeof opt.backoffMs === 'function' ? opt.backoffMs : () => (opt.backoffMs || 0);
   let title = '';
+  // ★ 819AF5：首次探测到挑战页时回调一次（去重）。headed 模式下调用方在这里往挑战页
+  //   注入说明横幅（提示用户点人机验证）；headless 模式下调用方什么都不做也兼容。
+  let challengeAnnounced = false;
   for (let attempt = 0; attempt < tries; attempt++) {
     if (attempt) {
       const b = backoff(attempt);
@@ -332,7 +370,13 @@ export async function waitContent(c, url, opt = {}) {
     while (Date.now() - t0 < waitMs) {
       await sleep(pollMs);
       try { title = await c.ev('document.title'); } catch (e) { title = ''; }
-      if (isChallengeTitle(title)) continue;
+      if (isChallengeTitle(title)) {
+        if (typeof opt.onChallenge === 'function' && !challengeAnnounced) {
+          challengeAnnounced = true;
+          try { opt.onChallenge(String(title)); } catch (e) { /* 提示失败不影响主流程 */ }
+        }
+        continue;
+      }
       if (!probe) return { ok: true, title: String(title), probed: false };
       let hit = false;
       try { hit = !!(await c.ev(probe)); } catch (e) { hit = false; }
