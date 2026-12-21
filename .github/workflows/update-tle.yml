@@ -491,6 +491,36 @@ jobs:
             echo "::warning::仓库 TLE 数据 ${AGEH}h 未更新（30-48h 观察窗）—— 已开 data-warn Issue"
           fi
 
+      - name: wiki 看门狗（wiki.json 提交 >72h → data-warn Issue；>120h 判红）
+        # ★ 2026-12-21（819AF3.1）：wiki 统计（wiki.json / wiki_launches.json）只能由
+        #   本机 update_wiki.bat 从家庭网络抓取（sat.huijiwiki.com 的 Cloudflare 挡
+        #   数据中心 IP，Actions 抓不到）。12-19 起 Cloudflare 对本机 IP 连续 27 次
+        #   弹"请稍候…"挑战，本地任务 9 轮 give_up，wiki 数据静默停更 2.5 天——
+        #   这是 TLE 看门狗覆盖不到的盲区（本地任务静默失效）。
+        #   本步骤直接看 git 历史：wiki.json 最后一次提交超过 72h → 开 data-warn Issue；
+        #   超过 120h → 同样开 Issue 并判红（WAF 持续拦截，需人工干预）。
+        #   阈值远宽于 TLE 的 30h/48h：WAF 通行本来就是概率性，72h ≈ 6 轮连败。
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          LAST=$(git log -1 --format=%at -- wiki.json)
+          AGEH=$(( ( $(date +%s) - LAST ) / 3600 ))
+          echo "仓库内 wiki.json 最后提交于 ${AGEH} 小时前"
+          TITLE="CISTrack wiki data not updated for ${AGEH}h (CI watchdog)"
+          OPEN=$(gh issue list --label data-warn --state open --json number --jq 'length' 2>/dev/null || echo 0)
+          if [ "$AGEH" -gt 120 ]; then
+            if [ "$OPEN" = "0" ]; then
+              gh issue create --title "$TITLE" --label data-warn --body "wiki.json was last committed ${AGEH}h ago. The local update_wiki.bat is likely blocked by Cloudflare WAF (check logs/wiki_refresh.log on the home machine for RESULT=fetch_fail/give_up)."
+            fi
+            echo "::error::wiki.json ${AGEH}h 未更新（>120h）—— 本机 WAF 持续被拦，需人工干预"
+            exit 1
+          elif [ "$AGEH" -gt 72 ] && [ "$OPEN" = "0" ]; then
+            gh issue create --title "$TITLE" --label data-warn --body "wiki.json was last committed ${AGEH}h ago. Watch the next local runs; the issue stays open until wiki data lands."
+            echo "::warning::wiki.json ${AGEH}h 未更新（72-120h 观察窗）—— 已开 data-warn Issue"
+          fi
+
       - name: 上传冒烟日志（失败时留证）
         if: failure()
         uses: actions/upload-artifact@v4

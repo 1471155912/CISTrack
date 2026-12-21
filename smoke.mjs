@@ -280,7 +280,11 @@ assert('L1-15：历元年龄徽标已实现且当前数据**零徽标**（>7 天
 //   "README 徽章与 app.js 一致"一起假 FAIL（实测 3 条）。这里放宽为 `(?:\.\d+){2,3}`。
 // ★ 2026-12-16：版本号进入 **819AF 系列**（用户定稿：大范围改动的特殊版本号，
 //   第四段可含字母，如 `V2.0.0.819AF2`）—— 第四段正则从纯数字放宽为字母数字。
-const _VER = (/var VERSION = '(V\d+\.\d+\.\d+(?:\.[0-9A-Za-z]+)?)'/.exec(appSrc) || [])[1];
+// ★ 819AF3.1（2026-12-21）：后缀**段数**放宽为任意多段（*）——`V2.0.0.819AF3.1` 有
+//   两段后缀，"? 只认一段"时闭合引号匹配失败 → _VER=undefined → 本断言与"README
+//   徽章一致"两条一起假 FAIL。与 release.mjs BADGE_RE / repo_hygiene ALLOW_ROOT_RE
+//   同源同修：版本段正则一律 `(?:\.[0-9A-Za-z]+)*`。
+const _VER = (/var VERSION = '(V\d+\.\d+\.\d+(?:\.[0-9A-Za-z]+)*)'/.exec(appSrc) || [])[1];
 assert('版本号可从 app.js 读出（形如 V1.9.0）', !!_VER, _VER);
 assertDoc('页脚显示 CISTrack + 版本号', /CISTrack/.test($('#footCopy').textContent) && $('#footCopy').textContent.includes(_VER), $('#footCopy').textContent);
 assertDoc('页脚 B 站链接是橙色主题', /#footLink/.test(tpl) && /#ff8c1a/.test(tpl));
@@ -745,7 +749,9 @@ assert('仓库 README 同步用新表述', /\*\*地图仅为粗略的地球大�
 {
   // ★ V1.9.9.630：版本号允许三段或四段（见上面 _VER 处的说明），三处正则一起放宽。
   // ★ 2026-12-16：第四段进入 819AF 系列（可含字母）—— VM/ver/badgeRe 全部跟随。
-  const VM = '([0-9]+\\.[0-9]+\\.[0-9]+(?:\\.[0-9A-Za-z]+)?)';
+  // ★ 819AF3.1（2026-12-21）：后缀**段数**放宽为任意多段（*）——819AF3.1 两段后缀时
+  //   "? 只认一段"闭合引号失败 → ver=undefined → 本块两条断言假 FAIL。
+  const VM = '([0-9]+\\.[0-9]+\\.[0-9]+(?:\\.[0-9A-Za-z]+)*)';
   const ver = (fs.readFileSync(B + '/app.js', 'utf8').match(new RegExp('var VERSION\\s*=\\s*\'V?' + VM + '\'')) || [])[1];
   const rdZh = fs.readFileSync(B + '/README.md', 'utf8');
   const rdEn = fs.readFileSync(B + '/README.en.md', 'utf8');
@@ -770,15 +776,18 @@ assert('仓库 README 同步用新表述', /\*\*地图仅为粗略的地球大�
   //   `1.9.9.630` 里 `9` 与 `9` 相邻是正常的（次版本号与修订号恰好相等），
   //   于是这条判据在每个正常版本上都会报红（假红）。脏值 `1.9.9.630.630.630` 的
   //   可靠特征是**段数超过 4**，只留这一条。
+  // ★ 819AF3.1（2026-12-21）：合法版本号进入 `2.0.0.819AF系列.补丁` 形态 ——
+  //   `2.0.0.819AF3.1` 本身就是 5 段（补丁可再叠 → 上限 6）。阈值 ≤4 已把合法版本
+  //   误判为事故（假红），放宽为 ≤6；叠加事故的特征是 ≥7 段，判据本意不变。
   const segCheck = (rd) => {
     const m = /badge\/version-([0-9A-Za-z][0-9A-Za-z.]*)-/.exec(rd);
     if (!m) return { ok: false, why: '无徽章' };
     const segs = m[1].split('.');
-    return { ok: segs.length <= 4, why: m[1] + '（' + segs.length + ' 段）' };
+    return { ok: segs.length <= 6, why: m[1] + '（' + segs.length + ' 段）' };
   };
   {
     const a = segCheck(rdZh), b2 = segCheck(rdEn);
-    assert('README（双语）版本徽章**段数 ≤ 4**（防 release.mjs 每跑一次叠一段的幂等性事故）',
+    assert('README（双语）版本徽章**段数 ≤ 6**（防 release.mjs 每跑一次叠一段的幂等性事故）',
       a.ok && b2.ok, 'zh=' + a.why + '｜en=' + b2.why);
   }
   // 徽章排版：三行居中（version 一行、星座两个一行、license 一行）—— V1.9.4+ 用户要求的版式
@@ -5881,7 +5890,9 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
             // ★ 2026-12-16：合规形态两种——纯数字第四段 (?:\.[0-9]+)? 或 819AF 系列
             //   (?:\.[0-9A-Za-z]+)?（字符串 includes 判定，不再玩正则转义）。
             const hasNum4 = ln.includes('(?:\\.[0-9]+)?');
-            const hasAlpha4 = ln.includes('(?:\\.[0-9A-Za-z]+)?');
+            // ★ 819AF3.1（2026-12-21）：合规形态加 `*`（任意多段）——版本正则已全面
+            //   放宽为 `(?:\.[0-9A-Za-z]+)*`，守卫必须同步认 `*`，否则改对反而判违规。
+            const hasAlpha4 = ln.includes('(?:\\.[0-9A-Za-z]+)?') || ln.includes('(?:\\.[0-9A-Za-z]+)*');
             if (/\[[\s\S]*\]/.test(ln) && /\\\.\\d\+/.test(ln) && !hasNum4 && !hasAlpha4) {
               bad.push(file + ':' + (i + 1));
             }

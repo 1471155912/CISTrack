@@ -4265,6 +4265,63 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
 
+## [V2.0.0.819AF3.1] — 2026-12-21 (local-task patch round: push-first gap + wiki watchdog)
+
+> A bug-fix patch release after 819AF3 (819AF4 is still reserved for the L2 round).
+> Trigger: while verifying "is orbit of 211K wrong", 3 local wiki commits were found
+> stranded for 3 days.
+
+### 1. update_wiki.bat push-first gap fix (root cause of the stranding)
+- **Incident**: three successful commits (12-18 00:03 / 12-18 12:03 / 12-19 00:03)
+  never got pushed. From 12-19 12:01 Cloudflare served the "Just a moment..." page
+  to this machine 27 times in a row (9 rounds × 3 attempts, all fetch_fail) — each
+  run gave up early and **never reached the push block**.
+- **Root cause**: the push block's comment promised "next run retries push first",
+  but the implementation had push AFTER the fetch steps — a give_up never got there.
+  Promise and implementation did not match.
+- **Fix**: a push-first section right after taking the lock, BEFORE any fetch step
+  (when `git rev-list --count origin/main..main` > 0: pull --rebase + push; on
+  failure log `RESULT=push_first_fail` without aborting the refresh). The patched
+  script was **run end-to-end once to verify** (syntax correct; WAF still blocks,
+  but the push-first branch behaves as designed).
+
+### 2. CI wiki watchdog (closing the "local task dies silently" blind spot)
+- The TLE stall watchdog (819AF2) only watches data/ct_*.tle. Wiki stats can only be
+  fetched from the home network (Cloudflare blocks datacenter IPs) — **a silent local
+  failure had no alarm at all**; 2.5 days of unnoticed staleness proved it.
+- New step (update-tle.yml, always): if **wiki.json was last committed >72h ago →
+  open a data-warn Issue; >120h → same Issue plus red**. Thresholds far wider than
+  the TLE 30h/48h: WAF passage is probabilistic by nature; 72h ≈ 6 consecutive
+  failed rounds before alarming, to avoid noise.
+
+### 3. WAF blocking status (recorded; fetcher untouched this round)
+- Since 12-19 12:01 the home machine failed 27 times in a row against
+  sat.huijiwiki.com (challenge page, 5691 bytes, title "请稍候…"); reproduced
+  manually on 12-21 19:05 (3/3 fail). Historically WAF passage was probabilistic
+  (10-14 note: both constellations passed every run; it has degraded since).
+  **Fetcher left unchanged this round** — UA/fingerprint tweaks are low-yield and a
+  browser-grade fetcher breaks the "no browser dependency" convention. The watchdog
+  now turns silent failures into loud ones; if still blocked after 72h, evaluate
+  options then (added to the L2 backlog).
+
+### 3. Version-suffix regexes widened across the release pipeline (root-caused during release verification: 4 spots + 1 guard)
+- **Recurrence**: the two-suffix 819AF3.1 re-triggered the segment bug fixed back in
+  the V1.9.9.630 era — release.mjs BADGE_RE ate only `2.0.0.819AF3` and left `.1`
+  behind, so the badge gained a segment per run (observed 7 segments); smoke then
+  produced 4 false FAILs (_VER parse failures ×2, an outdated badge-segment guard,
+  and repo_hygiene missing the new artifact from the whitelist).
+- **Uniform fix**: version regexes now use `(?:\.[0-9A-Za-z]+)*` (any number of
+  suffix segments) — release.mjs BADGE_RE + pruning regex, smoke _VER/VM,
+  repo_hygiene ALLOW_ROOT_RE, five spots in total; the source guard (smoke's
+  compliance scan of version regexes) now also accepts the `*` form; the badge
+  segment guard went ≤4 → ≤6 (the legitimate patched form is 5 segments; the
+  stacking accident signature is ≥7, so the guard's intent is unchanged).
+- **Idempotency verified**: release.mjs ran twice in a row; the second run printed
+  "badge already at" = no more stacking; the previously polluted README badge was
+  healed by the widened regex back to `2.0.0.819AF3.1`. **Lesson locked in**:
+  "? one-segment-only" version regexes have bitten this project twice (630,
+  819AF3.1) — always use `*` from now on.
+
 ## [V2.0.0.819AF3] — 2026-12-16 (L1 wrap-up: items 14/15)
 
 > The last two L1 items land; the L1 stage of the 819AF campaign is complete. Next campaign = 819AF4 (L2).

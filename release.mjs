@@ -54,7 +54,9 @@ console.log('产物 ' + before + ' B → ' + ARTIFACT + '（固定链接 CISTrac
   // ★ 2026-12-16：第四段进入 **819AF 系列**（可含字母，如 `2.0.0.819AF2`）——
   //   正则放宽；排序键第四段统一按**字符串比较**（'713' < '819AF2' 字典序成立，
   //   纯数字段 '712'<'713' 亦成立；段内混合形态不存在——一段要么纯数字要么带字母）。
-  const re = /^CISTrack_v(\d+)\.(\d+)\.(\d+)(?:\.([0-9A-Za-z]+))?\.html$/;
+  // ★ 819AF3.1（2026-12-21）：第四段起允许**任意多段**（819AF3.1 = 两段后缀）——
+  //   与 BADGE_RE / repo_hygiene ALLOW_ROOT_RE / smoke _VER 同源同修，见 116 行的教训固化。
+  const re = /^CISTrack_v(\d+)\.(\d+)\.(\d+)(?:\.([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?\.html$/;
   const cand = fs.readdirSync(ROOT).filter(function (f) { return re.test(f); }).map(function (f) {
     const m = f.match(re);
     return { f: f, k: [+m[1], +m[2], +m[3], String(m[4] || '')] };
@@ -113,7 +115,11 @@ console.log('产物 ' + before + ' B → ' + ARTIFACT + '（固定链接 CISTrac
 //   才能暴露，所以下面同时补了 release.mjs 自己的幂等自检 + smoke 的"段数合法"断言。
 //   修法：允许**可选第四段**，且整段必须整体匹配（不能只吃前三段留尾巴）。
 {
-  const BADGE_RE = /(img\.shields\.io\/badge\/version-)([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9A-Za-z]+)?)/g;
+  // ★ 819AF3.1（2026-12-21）：后缀段数放宽为**任意多段**（*）。
+  //   V1.9.9.630 时代修成"可选一段"，819AF3.1（两段后缀）再次触发同款叠加：
+  //   BADGE_RE 只吃 `2.0.0.819AF3`，残留 `.1` → 每跑一次叠一段（实测 7 段）。
+  //   教训固化：版本段正则一律用 `(?:\.[0-9A-Za-z]+)*`，不要 "? 只认一段"。
+  const BADGE_RE = /(img\.shields\.io\/badge\/version-)([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9A-Za-z]+)*)/g;
   ['README.md', 'README.en.md'].forEach(function (f) {
     const p = path.join(ROOT, f);
     try {

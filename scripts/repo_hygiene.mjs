@@ -62,7 +62,9 @@ const ALLOW_ROOT_EXACT = new Set([
 //   （release.mjs 的裁剪处有**同一个**过窄正则，已一并放宽；两处必须同时改，
 //    否则"能生成却不许存在"或"存在却不裁剪"）。
 // ★ 2026-12-16：第四段进入 819AF 系列（可含字母）。
-const ALLOW_ROOT_RE = [/^CISTrack_v\d+\.\d+\.\d+(?:\.[0-9A-Za-z]+)?\.html$/];
+// ★ 819AF3.1（2026-12-21）：后缀段数放宽为**任意多段**（819AF3.1 = 两段）——
+//   与 release.mjs 裁剪正则 / BADGE_RE / smoke _VER 同源同修（"? 只认一段"的教训固化）。
+const ALLOW_ROOT_RE = [/^CISTrack_v\d+\.\d+\.\d+(?:\.[0-9A-Za-z]+)*\.html$/];
 const MAX_VERSIONED_HTML = 2;   // 既有约定：只留「当前版 + 上一版」，更早的靠 git 历史回滚
 // ★ V1.9.6：新增 deploy/ —— 给"下载 Release 的 zip 本地部署"用的一键更新/定时任务脚本。
 //   里面只有 .bat / .sh（零依赖，Node 即可跑），不含任何过程文件。
