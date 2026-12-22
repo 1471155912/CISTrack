@@ -1,7 +1,7 @@
 {
- "exported": "2026-12-21T11:27:37.084Z",
- "rows": 1344,
- "batches": 66,
- "bytes": 118659,
+ "exported": "2026-12-22T21:07:21.262Z",
+ "rows": 1354,
+ "batches": 67,
+ "bytes": 119595,
  "note": "satcat 精简子集：只含本项目的批次前缀下的全部行（含搭车星/R-B）。由 refresh.mjs 自动导出，勿手改。"
 }
