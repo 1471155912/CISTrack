@@ -3916,6 +3916,42 @@ CISTrack 品牌化；信息窗改版（「近地点 × 远地点」合并为一�
 > package.json 因 npm semver 约束写预发布形态 `2.0.0-819AF2`。后续大范围改动轮 = 819AF3。
 
 
+## [V2.0.0.819AF6] — 2026-12-23（CF 挡数据中心 runner 红跑根治：本机补位降级分支）
+
+> 12-21 22:45 UTC 起 Cloudflare 对 Azure 数据中心 IP 收紧（与 huijiwiki 挡家庭 IP 同一波
+> 平台级行为）：celestrak.org（同为 CF 客户）对 GitHub runner 一律 403，定时班连续红跑。
+> 本轮让"数据没断供"的场景不再误报红，同时不放松真正停更的防线。
+
+### 1. 三层定位
+- CI：第 7 步「刷新 TLE」失败（exit 7，每班 ~1m45s），后续提交/镜像/冒烟全部 skipped；
+- **本机实测**：celestrak 直连 200、refresh `OUTCOME=ok`（家庭 IP 完全正常）；
+- 时间窗：12-21 13:08 UTC 的 dispatch 班仍绿，22:45 UTC 起全红 —— 数据中心 IP 被挡。
+
+### 2. refresh.mjs：结果导向判定加「本机补位」分支
+- 旧判据要求本轮 S1 GROUP 至少 1 份（12-16 假绿事故加的"本轮增量"指标）——
+  在 runner 上从此恒 false，导致 exit 7 红跑成常态。
+- 新判据两条路任一通过即判"数据完整"：
+  ① 正常路（原样）：条数 ≥400×2 + s1ok + 历元 ≤3 天 + ommErr=0；
+  ② **补位路**：条数 ≥400×2 + **工作副本历元 ≤1.5 天 ×2**（只有本机当天补位才满足）
+     + ommErr=0 —— s1ok 容忍为 false。
+- **旧防线不丢**：12-16 假绿场景（S1 全失败 + 历元贴线 2.90 天）两条路都不过 → 仍 exit 7
+  响亮失败（"增量断供且无兜底必须人工看"的语义原样保留）。
+- 降级时 exitCode **7 与 8 都收回 0**（NET_ISSUES 在"数据完整"成立时只是"本轮无增量"的记账）；
+  3/4/5/6/9 原样保留。
+- 新增 `CISTRACK_SIMULATE_S1_FAIL=1`（请求前伪造 403，验收补位分支——
+  注意与"真网络断连"的 exit 8 路径区分，不可事后改 from.group）。
+
+### 3. 本机补位常态化（update_wiki.bat，仓库外）
+- 每天 12:00 班先跑 `node refresh.mjs`（家庭 IP 访问 celestrak 正常），
+  `data/ct_*.tle`、`data/history`、`refresh_report.json`、`omm_norad.json`
+  随 wiki 链路同一提交推送 → runner checkout 的工作副本恒新鲜 → 班次走补位降级绿。
+- 刷新失败不中断 wiki 链路（独立数据）；真停更时历元超线仍响亮报警。
+
+### 4. 验证
+- 本机正常路：S1 114/112 份 → `OUTCOME=ok`；
+- 本机补位路（`CISTRACK_SIMULATE_S1_FAIL=1` 注入 403）→ 降级 `OUTCOME=ok`；
+- 12-23 新鲜 TLE 已随本轮提交。
+
 ## [V2.0.0.819AF5] — 2026-12-21（L2 第二轮：UA 真实身份修复 —— Turnstile 认证循环的根因）
 
 > 819AF3.1 的看门狗与 819AF4 的单写者之后，本轮**根治抓取通路本身**。

@@ -700,9 +700,16 @@ for (const key of ['gw', 'qf']) {
   // S1 分组（V1.9.5·H42：格式走 GP_FORMAT，默认 OMM JSON）
   // ★ 2026-12-14（外部调研 9）：固定端点与 satcat 同等待遇 —— 3 次尝试。
   //   失败代价是整轮降级/失败，多给两次机会成本低、收益实（宿主抖动几十毫秒就恢复）。
+  // ★ 819AF6：CISTRACK_SIMULATE_S1_FAIL=1 —— 模拟"runner 被 CF 挡、S1 熔断 0 份"，
+  //   验收"本机补位降级分支"用（与 yml 的 simulate=upstream_down 同一思路的分流注入）。
   let r = null;
   for (let s1try = 1; s1try <= 3; s1try++) {
-    r = await get(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${GROUPS[key]}&FORMAT=${GP_FORMAT}`);
+    // ★ 819AF6：CISTRACK_SIMULATE_S1_FAIL=1 —— 不发请求，伪造一次 403 应答
+    //   （模拟 12-21 起 CF 对 Azure runner 的真实拒绝形态：HTTP 层 403 挑战页，
+    //   不是"连不上"——后者是 exit 8，走 yml 已有的宽容分支）。
+    r = process.env.CISTRACK_SIMULATE_S1_FAIL
+      ? { ok: false, status: 403, text: '', err: 'CISTRACK_SIMULATE_S1_FAIL 注入（模拟 runner 被 CF 挡）' }
+      : await get(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${GROUPS[key]}&FORMAT=${GP_FORMAT}`);
     if (r.ok) break;
     console.log('  S1 GROUP 第 ' + s1try + ' 次尝试失败（status ' + r.status + '）' + (s1try < 3 ? '，3s 后重试' : '，放弃（进入结果导向判定）'));
     if (s1try < 3) await sleep(3000);
@@ -1254,31 +1261,56 @@ if (NET_ISSUES.length) {
   //     ③ S5 真失败 = 0（兜底通路一次都没失败）。
   //   任一不通过 → 维持 exit 7（数据确实不完整，必须人工看）。
   const cntOf = (f) => { try { return readTLE(f).size; } catch (e) { return 0; } };
-  const freshOf = (f) => {
+  // ★ 819AF6：freshOf 从"≤3 天布尔"改为**返回天数**——本机补位分支需要更严的阈值（1.5 天）。
+  const freshDaysOf = (f) => {
     try {
       let b = 0;
       for (const s of readTLE(f).values()) if (s.epochMs > b) b = s.epochMs;
-      return b ? (Date.now() - b) / 86400000 <= STALE_DAYS : false;
-    } catch (e) { return false; }
+      return b ? (Date.now() - b) / 86400000 : Infinity;
+    } catch (e) { return Infinity; }
   };
   const gwN = cntOf('ct_hulianwang.tle'), qfN = cntOf('ct_qianfan.tle');
+  const gwD = freshDaysOf('ct_hulianwang.tle'), qfD = freshDaysOf('ct_qianfan.tle');
   // ★★ 2026-12-16（假绿事故二次发现）：**S1 主源必须至少拿到一份** —— 实测 S1 全失败
   //   （熔断 0 份）+ S5 批量空响应被记成"查无此星 81 颗" → ommErr=0 → 旧判据全部通过
   //   → OUTCOME=ok，而那轮**一颗数据都没刷新**（新鲜度贴线 2.90 天）。条数/历元是
   //   "存量"指标，量不出"本轮增量为零"；S1 份数才是"本轮有没有取到东西"的判据。
   const s1ok = ((report.gw && report.gw.from && report.gw.from.group) || 0) >= 1 &&
                ((report.qf && report.qf.from && report.qf.from.group) || 0) >= 1;
-  const intact = gwN >= 400 && qfN >= 400 && s1ok &&
-                 freshOf('ct_hulianwang.tle') && freshOf('ct_qianfan.tle') && ommErr === 0;
-  if (intact) {
-    console.error('⚠️ **结果导向判定：数据完整**（gw ' + gwN + ' 条 / qf ' + qfN + ' 条、历元新鲜、S5 零失败）' +
+  // ★★ 819AF6（2026-12-23）：**本机补位降级分支** —— 12-21 起 Cloudflare 对数据中心 IP
+  //   （GitHub 的 Azure runner）收紧：runner 上 S1 GROUP 必然熔断 0 份（家庭 IP 正常，
+  //   本机实测 200 / OUTCOME=ok），s1ok 从此在 runner 上**恒 false**——但只要
+  //   **本机任务当天推了新鲜 TLE**（工作副本历元 ≤1.5 天），数据实际没有断供，
+  //   runner 拿不到增量属预期，不该判红发邮件。
+  //   判据（两条路任一通过即视为"数据完整"）：
+  //     ① 正常路：条数 ≥400 ×2 + s1ok（本轮 S1 ≥1 份）+ 历元 ≤3 天 ×2 + ommErr=0；
+  //     ② 补位路：条数 ≥400 ×2 + **历元 ≤1.5 天 ×2**（只有本机当天补位才满足）
+  //        + ommErr=0 —— s1ok 容忍为 false。
+  //   与 12-16 假绿事故的兼容性核对：当年 S1 全失败 + 历元贴线 2.90 天 →
+  //   ① s1ok=false ✗、② 2.90 > 1.5 ✗ → 仍 exit 7 响亮失败 ✓（"增量断供且无兜底
+  //   必须人工看"的语义原样保留）。
+  const HOME_FALLBACK_DAYS = 1.5;
+  const intactNormal = gwN >= 400 && qfN >= 400 && s1ok &&
+                       gwD <= STALE_DAYS && qfD <= STALE_DAYS && ommErr === 0;
+  const intactHomeFallback = gwN >= 400 && qfN >= 400 && ommErr === 0 &&
+                             gwD <= HOME_FALLBACK_DAYS && qfD <= HOME_FALLBACK_DAYS;
+  if (intactNormal || intactHomeFallback) {
+    const via = intactNormal
+      ? 'S1 本轮正常增量'
+      : '**本机补位**（runner 被 CF 挡属预期；工作副本历元 gw ' + gwD.toFixed(2) + ' 天 / qf ' + qfD.toFixed(2) + ' 天 ≤ ' + HOME_FALLBACK_DAYS + ' 天）';
+    console.error('⚠️ **结果导向判定：数据完整**（gw ' + gwN + ' 条 / qf ' + qfN + ' 条，经由 ' + via + '）' +
       '→ 降级为告警（OUTCOME=degraded），**不再阻断本轮**。');
-    if (process.exitCode === 7) process.exitCode = 0;
+    // ★ 819AF6：降级时把 **7 与 8 都收回 0** —— 8 的来源是 NET_ISSUES（12-23 实测：
+    //   runner 被 CF 回 403 → S1 GROUP 进 NET_ISSUES → 此处之前被设成 8），而
+    //   "数据完整"成立时 NET_ISSUES 只是"本轮没拿到增量"的记账，不该再压住降级。
+    //   6（include 清单对不上）与 3/4/5/9 仍原样保留（各有独立语义）。
+    if (process.exitCode === 7 || process.exitCode === 8) process.exitCode = 0;
   } else {
     console.error('   结果导向判定：数据**不完整**（gw ' + gwN + '/400、qf ' + qfN + '/400、S1 主源份数 gw=' +
       ((report.gw && report.gw.from && report.gw.from.group) || 0) + '/qf=' +
-      ((report.qf && report.qf.from && report.qf.from.group) || 0) + '、历元新鲜=' +
-      [freshOf('ct_hulianwang.tle'), freshOf('ct_qianfan.tle')].join('/') + '、S5 真失败=' + ommErr + '）→ 维持非零退出。');
+      ((report.qf && report.qf.from && report.qf.from.group) || 0) + '、历元天数 gw=' +
+      (isFinite(gwD) ? gwD.toFixed(2) : '∞') + '/qf=' + (isFinite(qfD) ? qfD.toFixed(2) : '∞') +
+      '（补位线 ' + HOME_FALLBACK_DAYS + '）、S5 真失败=' + ommErr + '）→ 维持非零退出。');
     console.error('   已以非零码（7）结束。排查：`curl -sSI "<上面的 URL>"`。');
     if (process.exitCode !== 6) process.exitCode = 7;
   }

@@ -4265,6 +4265,49 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
 
+## [V2.0.0.819AF6] — 2026-12-23 (root-cause fix for CF-blocked datacenter runner red runs: home-fallback branch)
+
+> Since 12-21 22:45 UTC Cloudflare tightened access from Azure datacenter IPs (the same
+> platform-wide wave that blocked huijiwiki from our home IP): celestrak.org (also a CF
+> customer) returns 403 to GitHub runners, so scheduled runs went red repeatedly.
+> This round makes "data has not actually gone stale" stop producing false red runs,
+> without weakening the real stall alarm.
+
+### 1. Three-layer diagnosis
+- CI: step 7 "Refresh TLE" failed (exit 7, ~1m45s per run); all subsequent steps skipped;
+- **Local measurement**: celestrak direct 200, refresh `OUTCOME=ok` (home IP works perfectly);
+- Timeline: the 12-21 13:08 UTC dispatch run was still green; all runs from 22:45 UTC
+  failed — datacenter IP blocked.
+
+### 2. refresh.mjs: result-oriented gate gains a "home fallback" branch
+- The old gate required ≥1 S1 GROUP response per run (added after the 12-16 false-green
+  incident as an "incremental progress" check) — this became permanently false on the
+  runner, turning exit 7 red runs into the norm.
+- New gate: either of two paths counts as "data intact":
+  ① Normal path (unchanged): counts ≥400 ×2 + s1ok + epoch ≤3 days ×2 + ommErr=0;
+  ② **Home-fallback path**: counts ≥400 ×2 + **working-copy epoch ≤1.5 days ×2**
+     (only satisfiable by a same-day home fallback push) + ommErr=0 — s1ok tolerated false.
+- **Old guard intact**: the 12-16 false-green scenario (S1 all failed + epoch 2.90 days)
+  passes neither path → still exit 7 (blocks "no increment and no fallback" as before).
+- On degradation, **both exitCode 7 and 8 are cleared to 0** (NET_ISSUES, once data is
+  intact, is merely bookkeeping for "no increment this run"); 3/4/5/6/9 unchanged.
+- Added `CISTRACK_SIMULATE_S1_FAIL=1` (injects a 403 before the request to test the
+  fallback branch — distinct from the real network-down exit 8 path; never patch
+  from.group after the fact).
+
+### 3. Home fallback made routine (update_wiki.bat, outside the repo)
+- The daily 12:00 local run now calls `node refresh.mjs` first (home IP reaches celestrak
+  fine); `data/ct_*.tle`, `data/history`, `refresh_report.json`, `omm_norad.json` are
+  committed in the same push as the wiki chain — so the runner checkout stays fresh and
+  takes the home-fallback degraded-green path.
+- A refresh failure here does not abort the wiki chain (independent data); a genuine
+  stall still triggers the loud stale alarm.
+
+### 4. Verification
+- Local normal path: S1 114/112 responses → `OUTCOME=ok`;
+- Local fallback path (`CISTRACK_SIMULATE_S1_FAIL=1` 403 injection) → degraded `OUTCOME=ok`;
+- Fresh 12-23 TLE committed with this round.
+
 ## [V2.0.0.819AF5] — 2026-12-21 (L2 round 2: real-browser identity fix — root cause of the Turnstile loop)
 
 > After the watchdog (819AF3.1) and single-writer (819AF4), this round **fixes the fetch
