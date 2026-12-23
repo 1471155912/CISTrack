@@ -4268,14 +4268,15 @@ The first deliverable version: main title rewritten; rocket links added to the l
 ## [V2.0.0.819AF6] — 2026-12-23 (root-cause fix for CF-blocked datacenter runner red runs: home-fallback branch)
 
 > Since 12-21 22:45 UTC Cloudflare tightened access from Azure datacenter IPs (the same
-> platform-wide wave that blocked huijiwiki from our home IP): celestrak.org (also a CF
-> customer) returns 403 to GitHub runners, so scheduled runs went red repeatedly.
+> platform-wide wave that restricted huijiwiki from non-datacenter networks): celestrak.org
+> (also a CF customer) returns 403 to GitHub runners, so scheduled runs went red repeatedly.
 > This round makes "data has not actually gone stale" stop producing false red runs,
 > without weakening the real stall alarm.
 
 ### 1. Three-layer diagnosis
 - CI: step 7 "Refresh TLE" failed (exit 7, ~1m45s per run); all subsequent steps skipped;
-- **Local measurement**: celestrak direct 200, refresh `OUTCOME=ok` (home IP works perfectly);
+- **Control measurement**: on a non-datacenter network celestrak returns 200 and refresh
+  reports `OUTCOME=ok` — ordinary network egress works normally; only datacenter IPs are blocked.
 - Timeline: the 12-21 13:08 UTC dispatch run was still green; all runs from 22:45 UTC
   failed — datacenter IP blocked.
 
@@ -4296,8 +4297,8 @@ The first deliverable version: main title rewritten; rocket links added to the l
   from.group after the fact).
 
 ### 3. Home fallback made routine (update_wiki.bat, outside the repo)
-- The daily 12:00 local run now calls `node refresh.mjs` first (home IP reaches celestrak
-  fine); `data/ct_*.tle`, `data/history`, `refresh_report.json`, `omm_norad.json` are
+- The daily 12:00 local run now calls `node refresh.mjs` first (a non-datacenter network
+  reaches celestrak normally); `data/ct_*.tle`, `data/history`, `refresh_report.json`, `omm_norad.json` are
   committed in the same push as the wiki chain — so the runner checkout stays fresh and
   takes the home-fallback degraded-green path.
 - A refresh failure here does not abort the wiki chain (independent data); a genuine

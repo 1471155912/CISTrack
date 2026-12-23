@@ -3918,13 +3918,14 @@ CISTrack 品牌化；信息窗改版（「近地点 × 远地点」合并为一�
 
 ## [V2.0.0.819AF6] — 2026-12-23（CF 挡数据中心 runner 红跑根治：本机补位降级分支）
 
-> 12-21 22:45 UTC 起 Cloudflare 对 Azure 数据中心 IP 收紧（与 huijiwiki 挡家庭 IP 同一波
+> 12-21 22:45 UTC 起 Cloudflare 对 Azure 数据中心 IP 收紧（与 huijiwiki 的访问限制同一波
 > 平台级行为）：celestrak.org（同为 CF 客户）对 GitHub runner 一律 403，定时班连续红跑。
 > 本轮让"数据没断供"的场景不再误报红，同时不放松真正停更的防线。
 
 ### 1. 三层定位
 - CI：第 7 步「刷新 TLE」失败（exit 7，每班 ~1m45s），后续提交/镜像/冒烟全部 skipped；
-- **本机实测**：celestrak 直连 200、refresh `OUTCOME=ok`（家庭 IP 完全正常）；
+- **对照实测**：非数据中心网络出口下 celestrak 直连 200、refresh `OUTCOME=ok`
+  （普通网络出口完全正常）；数据中心 IP 被挡。
 - 时间窗：12-21 13:08 UTC 的 dispatch 班仍绿，22:45 UTC 起全红 —— 数据中心 IP 被挡。
 
 ### 2. refresh.mjs：结果导向判定加「本机补位」分支
@@ -3942,7 +3943,7 @@ CISTrack 品牌化；信息窗改版（「近地点 × 远地点」合并为一�
   注意与"真网络断连"的 exit 8 路径区分，不可事后改 from.group）。
 
 ### 3. 本机补位常态化（update_wiki.bat，仓库外）
-- 每天 12:00 班先跑 `node refresh.mjs`（家庭 IP 访问 celestrak 正常），
+- 每天 12:00 班先跑 `node refresh.mjs`（非数据中心网络出口可正常访问 celestrak），
   `data/ct_*.tle`、`data/history`、`refresh_report.json`、`omm_norad.json`
   随 wiki 链路同一提交推送 → runner checkout 的工作副本恒新鲜 → 班次走补位降级绿。
 - 刷新失败不中断 wiki 链路（独立数据）；真停更时历元超线仍响亮报警。
