@@ -320,6 +320,43 @@ function autoFillLedger(meta, tag, sats) {
     added.push(key + '(' + bn + ')[TLE名]');
     have.add(key);
   });
+  // —— A3. satcat 目录兜底（★ 819AF6 热修，2026-12-24）——
+  //   病根：A1（引导页）/ A2（词条正文表）/ B（TLE 名组号）三层兜底全都依赖
+  //   "百科更新及时"或"TLE 名含组号"。当百科被 WAF 挡住更新、且新批次 TLE 名是
+  //   `HULIANWANG DIGUI-259` 这类无组号形态时，新批次（实测 2026-290，12-21 发射）
+  //   虽已在 satcat / TLE / history 中，台账却缺失 → launchCounts 少一批 →
+  //   build.mjs 的 satdata 倒退守卫拒写（exit 3，12-23 21:02 / 12-24 11:17 两班红）。
+  //   修法：satcat.csv 自带 OBJECT_ID（2026-290A）、LAUNCH_DATE（2026-12-21）、
+  //   SITE（WSC）、OBJECT_TYPE（PAY）——对 inCat 里仍无台账的批次直接从 satcat 补一条，
+  //   标 'auto,satcat' 供人工核对；命名沿用 Q21 口径（中文 互联网低轨-NNN）。
+  //   inCat 本身已从本星座目录筛出，故不会误补其它星座或 R/B 批次。
+  if (SATCAT_OK) {
+    const rows = SATCAT_TEXT.split('\n');
+    const head = rows[0].split(',');
+    const ix = n => head.indexOf(n);
+    const iId = ix('OBJECT_ID'), iTy = ix('OBJECT_TYPE'), iDate = ix('LAUNCH_DATE'), iSite = ix('SITE');
+    const byKey = {};
+    rows.slice(1).forEach(function (line) {
+      if (!line) return;
+      const c = line.split(',');
+      if ((c[iTy] || '').trim() !== 'PAY') return;
+      const m = (c[iId] || '').trim().match(/^(\d{4})-(\d{3})/);
+      if (!m) return;
+      const key = m[1].slice(2) + m[2];
+      if (have.has(key) || !inCat.has(key)) return;
+      if (!byKey[key]) byKey[key] = { date: (c[iDate] || '').trim(), site: (c[iSite] || '').trim() };
+    });
+    Object.keys(byKey).forEach(function (key) {
+      const b = byKey[key];
+      if (!b.date) return;
+      const bn = (tag === 'gw' ? '互联网低轨-' : '千帆极轨-') + key;
+      const v = [bn, b.date + 'T00:00', '', b.site, 0, 'ok', 0];
+      v[8] = 'auto,satcat';
+      meta[key] = v;
+      added.push(key + '(' + bn + ')[satcat]');
+      have.add(key);
+    });
+  }
   if (added.length) {
     console.log(tag + ' 自动补台账 ' + added.length + ' 批（目录已有卫星、台账原缺失）：' + added.join(', '));
   }
