@@ -136,7 +136,14 @@ jobs:
           for i in 1 2 3; do
             rc=8
             if [ "${{ inputs.simulate || 'none' }}" != "upstream_down" ]; then
-              node refresh.mjs; rc=$?
+              # ★ 819AF6 热修（2026-12-24）：CI 每班强制重下 satcat.csv ——
+              #   satcat 缓存在"age ≤15 天"时 refresh 会跳过重下，而本地发版产物已基于
+              #   更新的 satcat（gw 46 批），runner 旧缓存（45 批）→ build.mjs 的
+              #   satdata 倒退守卫拒写（exit 3，实测 12-23 21:02 / 12-24 11:17 两班红）。
+              #   加 --force-cat 让 runner 与最新发布产物同口径；缓存仍保留作为
+              #   satcat 拉取失败时的兜底（refresh 有 3 次重试 + 沿用旧副本），
+              #   所以"每周一份、避免网络抖动毁掉链路"的三道防护没有丢。
+              node refresh.mjs --force-cat; rc=$?
             fi
             if [ "$rc" -eq 0 ]; then ok=1; break; fi
             if [ "$rc" -ne 8 ]; then
