@@ -133,7 +133,7 @@ let STALE = false;
 let SUMMARY_DONE = false;
 process.on('uncaughtException', function (e) {
   errors.push('uncaughtException: ' + ((e && e.stack) || e));
-  console.error('[smoke] uncaughtException:', e && e.message);
+  console.error('[smoke] uncaughtException:', (e && e.stack) || e);
 });
 process.on('unhandledRejection', function (e) {
   errors.push('unhandledRejection: ' + ((e && e.message) || e));
@@ -6664,6 +6664,7 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
   //   且写死的 UA 常量不得复活。opt.ua 显式传入仍允许（CI 等特殊场景）。
   assert('819AF5：cdp.mjs 默认启动**不覆盖 UA**（真实身份；UA 谎报 = 自相矛盾红旗）',
     (function () {
+      const s = fs.readFileSync(B + '/scripts/cdp.mjs', 'utf8');
       // 只判**代码行**：注释里提到 --user-agent= 的（历史教训注记）不算数 —— 与 5886 区
       // "版本正则合规扫描跳过注释行"同一口径，否则守卫被自己的注释绊倒。
       const uaLines = s.split('\n')

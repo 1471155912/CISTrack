@@ -328,7 +328,8 @@ function autoFillLedger(meta, tag, sats) {
   //   build.mjs 的 satdata 倒退守卫拒写（exit 3，12-23 21:02 / 12-24 11:17 两班红）。
   //   修法：satcat.csv 自带 OBJECT_ID（2026-290A）、LAUNCH_DATE（2026-12-21）、
   //   SITE（WSC）、OBJECT_TYPE（PAY）——对 inCat 里仍无台账的批次直接从 satcat 补一条，
-  //   标 'auto,satcat' 供人工核对；命名沿用 Q21 口径（中文 互联网低轨-NNN）。
+  //   标 'auto,satcat' 供人工核对；命名用纯 ASCII 的 `LEO/Polar Group <COSPAR批次号>`
+  //   （不编造组号，且满足导出英文模式零 CJK + 含 Group 的 A14 i18n 守卫）。
   //   inCat 本身已从本星座目录筛出，故不会误补其它星座或 R/B 批次。
   if (SATCAT_OK) {
     const rows = SATCAT_TEXT.split('\n');
@@ -349,7 +350,9 @@ function autoFillLedger(meta, tag, sats) {
     Object.keys(byKey).forEach(function (key) {
       const b = byKey[key];
       if (!b.date) return;
-      const bn = (tag === 'gw' ? '互联网低轨-' : '千帆极轨-') + key;
+      // 纯 ASCII 英文名（不编造组号，直接以 COSPAR 批次号标识）——
+      // 保证导出英文模式零 CJK + 含 Group（A14 两条 i18n 守卫），中文模式显示亦中性。
+      const bn = (tag === 'gw' ? 'LEO Group ' : 'Polar Group ') + key;
       const v = [bn, b.date + 'T00:00', '', b.site, 0, 'ok', 0];
       v[8] = 'auto,satcat';
       meta[key] = v;
