@@ -302,11 +302,17 @@ jobs:
           git fetch --no-tags origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
           SRC="refs/remotes/origin/${GITHUB_REF_NAME}"
           echo "镜像提交：$(git rev-parse --short "$SRC") $(git log -1 --format=%s "$SRC")"
+          # ★ 2026-12-25（run 51666067289 真实事故）：每轮**重新 fetch origin 刷新 SRC**。
+          #   本机补推可能先到 Gitee、后到 GitHub（代理抖动），此时旧 SRC 永远非快进，
+          #   固定重试 3 次也收敛不了 → 误判"Gitee 有独有提交"假红。刷新 SRC 后，
+          #   一旦本机把同一提交补推到 GitHub，本步骤即可快进成功，不留假红。
+          #   若刷新后 Gitee 仍有真独有提交，下面守卫照旧拒绝强推，绝不丢数据。
           ok=0
-          for i in 1 2 3; do
+          for i in 1 2 3 4 5; do
             if git push gitee "${SRC}:refs/heads/${GITHUB_REF_NAME}"; then ok=1; break; fi
-            echo "第 ${i} 次推送失败，5 秒后重试…"
-            sleep 5
+            echo "第 ${i} 次推送失败，8 秒后刷新 SRC 重试…"
+            sleep 8
+            git fetch --no-tags origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}" || true
           done
           if [ "$ok" != "1" ]; then
             echo "非快进或网络失败 —— 检查 Gitee 是否**领先**（有 GitHub 没有的提交）："
