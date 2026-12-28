@@ -266,12 +266,16 @@ console.log('--- 基础 ---');
 }
 assert('页面无脚本错误', errors.length === 0, errors.slice(0, 3).join(' | ') || 'none');
 assert('卫星表已渲染 9~10 行（按行单元分页）', rows() >= 9 && rows() <= 10, rows());
-// ★ 2026-12-16（L1-15·外部调研 F1）：历元年龄徽标 —— 实现存在 + **当前数据零徽标**
-//   （全部 TLE 历元 ≤7 天 → 画面零变化；一旦某星历元超 7 天，名称后自动出现"历元 N 天"徽标）。
-assert('L1-15：历元年龄徽标已实现且当前数据**零徽标**（>7 天才渲染，画面零变化）',
+// ★ 2026-12-16（L1-15·外部调研 F1）：历元年龄徽标 —— 实现存在 + **当前数据零徽标**。
+//   ★ 2026-12-28（守卫体系复核）：拆成硬闸门（我们的代码：>7 天才渲染的实现存在）
+//   与软告警（外部世界：当前 TLE 是否老化）。旧写法把「当前零徽标」塞进 assert()，
+//   一旦上游 TLE 老化 >7 天（徽标按设计本就该出现）就把整班判红，属假红。
+assert('L1-15：历元年龄徽标已实现（epAgeDays > 7 才渲染 ep-badge；源码守卫）',
   /epAgeDays/.test(appSrc) && /ep-badge/.test(appSrc) &&
-  ($('#satTable')[0] ? ($('#satTable')[0].innerHTML.match(/ep-badge/g) || []).length === 0
-                     : $('#satTable').innerHTML.indexOf('ep-badge') < 0),
+  /var epAge = r\.gone \? null : epAgeDays\(s\.l1\);/.test(appSrc) &&
+  /epAge !== null && epAge > 7/.test(appSrc));
+assertData('L1-15：当前数据零徽标（全部 TLE 历元 ≤7 天；画面零变化）',
+  (($('#satTable')[0] ? $('#satTable')[0].innerHTML : $('#satTable').innerHTML).match(/ep-badge/g) || []).length === 0,
   '表格徽标数=' + (($('#satTable')[0] ? $('#satTable')[0].innerHTML : $('#satTable').innerHTML).match(/ep-badge/g) || []).length);
 // V1.9.1：这两条曾长期停留在 V1.8.0（V1.9.0 发布时漏改）→ 改为**与 app.js 的实际 VERSION 对齐**，
 //   以后升版本只改 app.js 一处，断言自动跟随，不会再出现"版本升级后断言过期"的假 FAIL。
@@ -337,9 +341,11 @@ assert('satdata.json 体积 < 1.2MB（180 天兜底窗口固定，不随年数�
   rawSrc.length < 1200000, Math.round(rawSrc.length / 1024) + 'KB' + (rawSrc.length > 900000 ? '  ⚠ 已过预警线' : ''));  // guard-ok: 硬上限只抓「体积暴涨」（兜底窗口被改大 / 注入失控），不是对上游数据的快照
 assert('词条链接去重成 urls 数组（links 里存下标）',
   Array.isArray(RAW.urls) && RAW.urls.length > 5 && typeof RAW.gw.links['24240'].r[0].u === 'number');
-assert('试验星批次元数据齐全（23095 / 23212 / 25F05 失败标记）',
+// ★ 2026-12-28（守卫体系复核）：这两条写死具体上游批次名/失败标记，属外部世界快照，
+//   改 assertData（只 WARN）。批次台账随百科更新演进，缺某个历史批次不等于产品坏了。
+assertData('试验星批次元数据齐全（23095 / 23212 / 25F05 失败标记）',
   !!RAW.gw.launches['23095'] && !!RAW.gw.launches['23212'] && RAW.gw.launches['25F05'][5] === 'fail');
-assert('千帆试验星批次齐全（19077 / 21070 / 26128）',
+assertData('千帆试验星批次齐全（19077 / 21070 / 26128）',
   !!RAW.qf.launches['19077'] && !!RAW.qf.launches['21070'] && !!RAW.qf.launches['26128']);
 // V1.9.1：**反向守卫**。这里原本断言「星网 4 批 / 千帆 2 批待编目」——
 //   而调查结论是：那 6 批之所以"待编目"，根因就是**6 位编目号（100xxx）取不到 TLE**
@@ -1585,6 +1591,20 @@ assert('O30-12①：fetch_wiki_cards.mjs 写 cardsAsOf/cardsError，并补丁 wi
         && /patchWikiCards\(checkedAt, cardsError, Object\.keys\(oldCards\)\.length\)/.test(s);
     } catch (e) { return false; }
   })(), 'scripts/fetch_wiki_cards.mjs');
+// ★ 819AF7：四个 wiki 脚本统一 headed + 共享 profile + 挑战横幅（819AF5 只改了 fetch_wiki，
+//   其余 headless 仍被 CF 拦 → cards.asOf 自 12-19 停更 9 天；这条守卫钉死不再复发）。
+assert('819AF7：四个 wiki 抓取脚本统一 headed + 共享 profile + 挑战横幅说明',
+  (function () {
+    try {
+      const cdp = lf(fs.readFileSync(B + '/scripts/cdp.mjs', 'utf8'));
+      return /export function challengeBannerJs/.test(cdp) &&
+        ['fetch_wiki.mjs', 'fetch_wiki_tables.mjs', 'fetch_wiki_cards.mjs', 'fetch_launch_results.mjs']
+          .every(function (f) {
+            const s = lf(fs.readFileSync(B + '/scripts/' + f, 'utf8'));
+            return /openBrowser\(\{[^}]*headed: true/.test(s) && /sharedProfileDir\(\)/.test(s);
+          });
+    } catch (e) { return false; }
+  })(), 'cdp.mjs + 4 个抓取脚本');
 //   ② mkdata 把 cards 带进 build/wiki.json（与页面运行时读的那份同源）
 assert('O30-12②：mkdata 把卡片状态带进 wiki.json（CARDS_STATUS，含从卡片文件现推的退路）',
   (function () {
@@ -2382,6 +2402,24 @@ assert('V1.9.0（R17）：构建期把 data/history/*.json 汇进 satdata（V1.9
   /function loadHistory\(\)/.test(mkCode) && !/if \(sma < 6700 \|\| sma > 12000\)/.test(mkCode) &&
   // ⚠️ 外挂改造后这里不再是 HIST.out.* 直接赋值，而是**精简兜底** histLite（见下一条）
   /DATA\.gw\.hist = histLite\.gw;/.test(mkCode) && /DATA\.qf\.hist = histLite\.qf;/.test(mkCode));
+// ★ 2026-12-28（L2 #16）：内嵌历史用 v2 分片编码（与外挂同源），页面侧 climbRaw 解码后
+//   绘制层零改动。守卫同时钉死「已编码」与「有解码器」，防退化回 445 KB 精确三元组。
+assert('L2 #16：内嵌 hist 采用 v2 分片编码（体积 −65%），且 app.js 有就地解码器',
+  /function encodeHistLite\(/.test(mkCode) && /encodeHistLite\(bundleLite\(/.test(mkCode) &&
+  /function decodeHistLiteInline\(/.test(appSrc) && /decodeHistLiteInline\(c\.hist\)/.test(appSrc) &&
+  // 判据取**构建期产物** build/satdata.json —— 运行时 RAW.hist 会被 climbRaw() 就地解回三元组
+  (function () {
+    var onDisk = JSON.parse(fs.readFileSync(B + '/build/satdata.json', 'utf8'));
+    return ['gw', 'qf'].every(function (g) {
+      var h = onDisk[g] && onDisk[g].hist, ks = Object.keys(h || {});
+      return ks.length > 0 && ks.every(function (k) {
+        return h[k] && h[k].v === 2 && Array.isArray(h[k].sats);
+      });
+    });
+  })());
+assert('L2 #16：内嵌 satdata.json 体积 < 400 KB（防退回精确三元组 601 KB）',
+  fs.statSync(B + '/build/satdata.json').size < 400 * 1024,
+  (fs.statSync(B + '/build/satdata.json').size / 1024).toFixed(1) + ' KB');
 
 // ---- V1.9.0（R17）：历史库外挂 + **规模重估后的分片方案** ----
 // ⚠️ 规模重估（用户提出"未来会到数万~数十万颗"）：原「单个 history.json」方案在
@@ -2871,14 +2909,16 @@ assert('V1.9.0（R17）：升轨速率算法在页面端与构建期**同一口�
       ['moving', 'thin', 'shortSpan', 'rateZero', 'far'].every(k => typeof sc.qf[k] === 'number'),
       sc ? ('gw=' + JSON.stringify({ m: sc.gw.moving, thin: sc.gw.thin, r0: sc.gw.rateZero, far: sc.gw.far }) +
         ' qf=' + JSON.stringify({ m: sc.qf.moving, thin: sc.qf.thin, r0: sc.qf.rateZero, far: sc.qf.far })) : '缺失');
-    // ① 变轨中但离自己的停泊层 >60km —— 正常应是个位数，>10 说明判据可能整体失准
-    assert('V2.0.1（O-1）：变轨中却离停泊层 >60km 的星 ≤10 颗',
+    // ① 变轨中但离自己的停泊层 >60km —— 正常应是个位数，>10 说明判据可能整体失准。
+    //   ★ 2026-12-28（守卫体系复核）：阈值 10 是对「当前数据形态」的观察余量（外部世界），
+    //   改 assertData 只 WARN；下方 ③ 的结构不变量仍留在硬闸门，防止真实现退化。
+    assertData('V2.0.1（O-1）：变轨中却离停泊层 >60km 的星 ≤10 颗',
       !!sc && sc.gw.far <= 10 && sc.qf.far <= 10,
       sc ? ('gw ' + sc.gw.far + ' / qf ' + sc.qf.far + (sc.gw.farIds.length ? '（' + sc.gw.farIds.join(',') + '）' : '')) : '缺失');
     // ② 数据充分却「变轨中·速率≈0」—— 语义矛盾（在推就该有速率）。
     //    当前实测 7 颗（全是「爬升后停住、但 90 天整体漂移 >5km」的老星，不满足 parked 判据）；
     //    阈值设 10 是留观察余量：超过 10 说明这批星在变多，需要回头审视 parked 的判据。
-    assert('V2.0.1（O-1）：数据充分却「变轨中·速率≈0」的星 ≤10 颗',
+    assertData('V2.0.1（O-1）：数据充分却「变轨中·速率≈0」的星 ≤10 颗',
       !!sc && sc.gw.rateZero <= 10 && sc.qf.rateZero <= 10,
       sc ? ('gw ' + sc.gw.rateZero + ' / qf ' + sc.qf.rateZero +
         (sc.qf.rateZeroIds.length ? '（qf: ' + sc.qf.rateZeroIds.join(',') + '）' : '')) : '缺失');
@@ -4891,8 +4931,11 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
     k3.climbSelect('b:25030');
     assert('A6：显式选一个非默认批次 → S.climbPick 记为该批次（用户意图优先，不再被跟随覆盖）',
       k3.state().climbPick === 'b:25030', 'climbPick=' + k3.state().climbPick);
-    assert('A6：单星选项的通路已铺好（`climbLoneOptions` 存在；当前数据 0 颗 → 列表里没有 s: 项）',
-      /function climbLoneOptions/.test(appSrc) && /out\.concat\(climbLoneOptions\(C, seen\)\)/.test(appSrc) &&
+    // ★ 2026-12-28（守卫体系复核）：通路存在是产品不变量（硬闸门）；
+    //   「当前数据 0 颗单星选项」是外部快照（软告警），以后真出现单星可选项不该判红。
+    assert('A6：单星选项的通路已铺好（climbLoneOptions 存在且接入）',
+      /function climbLoneOptions/.test(appSrc) && /out\.concat\(climbLoneOptions\(C, seen\)\)/.test(appSrc));
+    assertData('A6：当前数据无单星选项（s: 项数 = 0）',
       k3.climbOpts().filter(o => o.v.indexOf('s:') === 0).length === 0,
       's: 项数=' + k3.climbOpts().filter(o => o.v.indexOf('s:') === 0).length);
     k3.climbSelect('');                            // 复原自动
@@ -6253,8 +6296,10 @@ assertDoc('A9（V1.9.7 §6）：圈的来源 = 工作轨道层（orbLayerDefs）
         k3.globeRad(42164) * k3.globeBase() * 0.5 <= 350,
         'HI_REF_Y=' + hi.refY + 'R = ' + (k3.globeRad(42164) * k3.globeBase()).toFixed(1) + ' px；×0.5 = ' +
         (k3.globeRad(42164) * k3.globeBase() * 0.5).toFixed(1) + ' px');
-      assert('A18/Q41：当前数据的 sats 里**没有高轨卫星** → 图下说明**不追加**压缩提示（不把说明写长）',
-        k3.globeHiSats() === 0 && k3.globeNote().indexOf('压缩') < 0,
+      // ★ 2026-12-28（守卫体系复核）：改为行为不变量「有高轨星 ⇔ 显示压缩提示」，
+      //   不再写死当前数据「没有高轨卫星」这一外部快照；以后新增高轨星也能正确校验。
+      assert('A18/Q41：压缩提示**只在确有高轨卫星时出现**（有 ⇔ 显示）',
+        (k3.globeHiSats() > 0) === (k3.globeNote().indexOf('压缩') >= 0),
         'hiSats=' + k3.globeHiSats() + ' | note=' + k3.globeNote());
       assertDoc('A18/Q41：压缩提示键中英齐备，且**只在确有高轨卫星时才出现**（源码守卫）',
         /d_globe_hi_note: \['[^']*压缩[^']*',\s*'[^']*compressed[^']*'\]/.test(appSrc) &&

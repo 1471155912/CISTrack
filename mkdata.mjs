@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 // V1.9.0（R17）：历史库的容量治理与发布打包，见 scripts/histstore.mjs / scripts/histpack.mjs
 import { pruneRecords, CAP } from './scripts/histstore.mjs';
-import { packAll } from './scripts/histpack.mjs';
+import { packAll, encodeSat, SMA_BASE, SMA_PREC, DAY } from './scripts/histpack.mjs';
 // V1.9.1（A19）：搜索补池（dead / pend）
 import { searchPools } from './scripts/search_pools.mjs';
 // V1.9.5（H10 ③b）：升轨阶段判定（两条竖虚线的数据）—— 与 app.js 同名函数同口径（smoke 有跨端对拍）
@@ -2326,6 +2326,29 @@ function bundleLite(hist) {
   }
   return out;
 }
+// ★ 2026-12-28（L2 #16）：内嵌历史改用与外挂分片同源的 **v2 分片编码**。
+//   原来内嵌的是精确三元组 [norad, ms, sma]，其中 norad（13 位毫秒/每点重复）占绝大部分体积；
+//   v2 按卫星归组、时间存「起始日 + 天偏移」、半长轴存 (sma−6000)×10 整数，
+//   内嵌 hist 445 KB → 155 KB（−65%），整份 HTML 约 −15%，画面与曲线口径不变。
+//   前端 `climbRaw()` 负责把 v2 解回三元组，绘制层零改动；外挂分片仍是同一套编码。
+function encodeHistLite(hist) {
+  const out = {};
+  for (const lk of Object.keys(hist || {})) {
+    const bySat = new Map();
+    for (const r of hist[lk]) {
+      if (!Array.isArray(r) || !isFinite(r[0]) || !isFinite(r[1]) || !isFinite(r[2])) continue;
+      if (!bySat.has(r[0])) bySat.set(r[0], []);
+      bySat.get(r[0]).push({ ms: r[1], v: r[2] });
+    }
+    const sats = [];
+    for (const [norad, pts] of bySat) {
+      pts.sort((a, b) => a.ms - b.ms);
+      if (pts.length) sats.push(encodeSat(norad, pts));
+    }
+    if (sats.length) out[lk] = { v: 2, base: SMA_BASE, prec: SMA_PREC, sats: sats };
+  }
+  return out;
+}
 // ① 外挂：按**批次分片** + 索引（v2 紧凑编码）
 //   ⚠️ 规模重估（V1.9.0）：不做分片的话，10 万颗 × 20 年会是 2.26 GB —— 单文件超 GitHub 100MB 硬限，
 //   页面更不可能一次加载。分片后：页面只取选中的那一个批次（几十 KB），总量再大也不影响速度。
@@ -2352,15 +2375,18 @@ for (const bk of ['gw', 'qf']) {
 console.log('history/（外挂分片）' + packTotal.batches + ' 批  ' + packTotal.after + ' 点  ' +
   (packTotal.bytes / 1024).toFixed(1) + ' KB  （治理前 ' + packTotal.before + ' 点）');
 
-// ② satdata 里只留精简兜底（离线 file:// 打开也能看到曲线）
+// ② satdata 里只留精简兜底（离线 file:// 打开也能看到曲线）—— v2 分片编码
 const histLite = { gw: {}, qf: {} };
-['gw', 'qf'].forEach(bk => { histLite[bk] = bundleLite(HIST.out[bk]); });
+['gw', 'qf'].forEach(bk => { histLite[bk] = encodeHistLite(bundleLite(HIST.out[bk])); });
 
 // ② satdata 里只留精简兜底（离线 file:// 打开也能看到曲线）
 DATA.gw.hist = histLite.gw;
 DATA.qf.hist = histLite.qf;
 const liteN = Object.keys(histLite.gw).concat(Object.keys(histLite.qf))
-  .reduce((a, k) => a + ((histLite.gw[k] || histLite.qf[k] || []).length), 0);
+  .reduce((a, k) => {
+    const shard = histLite.gw[k] || histLite.qf[k];
+    return a + ((shard && shard.sats) || []).reduce((s, x) => s + x.d.length, 0);
+  }, 0);
 console.log('history: 分片 ' + HIST.stat.shards + '  历史点 ' + HIST.stat.days +
   '  丢弃 ' + HIST.stat.dropped + '  (gw ' + Object.keys(HIST.out.gw).length +
   ' 批 / qf ' + Object.keys(HIST.out.qf).length + ' 批)  → 内置精简 ' + liteN + ' 条');

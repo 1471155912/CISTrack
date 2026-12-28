@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';   // ★ V1.9.9（B1）：与 tables 脚本共用同一个**预热过的** profile
-import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir, challengeBannerJs } from './cdp.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'data', 'wiki_cards.json');
 const WIKI_JSON = path.join(ROOT, 'wiki.json');
@@ -134,16 +134,20 @@ function collectTitles() {
 // ★ 819AF5：与 tables/fetch_wiki 共享同一 profile（cf_clearance 一次点击全链复用）；
 //   旧名 'edge-profile-fetch-wiki-tables' 弃用。
 const PROFILE = sharedProfileDir();
+// ★ 819AF7：819AF5 只把 fetch_wiki.mjs 改成 headed，本脚本与 tables/launch 仍是 headless ——
+//   它们共享同一 profile，却因 headless 指纹被 Turnstile 持续拦（cards.asOf 自 12-19 停更）。
+//   现在统一 headed + 蓝色说明横幅 + 人工一键兜底（与 fetch_wiki.mjs 同一套）。
+const HUMAN_WAIT_MS = Number(process.env.CISTRACK_HUMAN_WAIT_MS || 300000);
 let BROWSER = null;      // { c, cleanup }
 const send = (m, p) => BROWSER.c.send(m, p);
 const ev = (expr, aw) => BROWSER.c.ev(expr, aw);
 async function connect() {
-  BROWSER = await openBrowser({ profileDir: PROFILE, tmpRoot: tmpRoot(), bootMs: 20000 });
+  BROWSER = await openBrowser({ profileDir: PROFILE, headed: true, tmpRoot: tmpRoot(), bootMs: 30000 });
   return BROWSER;
 }
 /** 打开一个 URL 并等 Cloudflare 挑战过去（标题 + 内容双判据，见 cdp.mjs） */
-async function goto(url, tries, waitSec, contentProbe) {
-  const w = await waitContent(BROWSER.c, url, {
+async function goto(url, tries, waitSec, contentProbe, human) {
+  const base = {
     tries: tries || 3,
     waitMs: (waitSec || 180) * 1000,
     pollMs: 1500,
@@ -151,7 +155,19 @@ async function goto(url, tries, waitSec, contentProbe) {
     // ★ V1.9.9（B2）：每次重试之间**随机**退避 30~60s（不要固定节奏，避免与挑战的风控节拍重合）
     backoffMs: () => 30000 + Math.round(Math.random() * 30000),
     settleMs: 800,
-  });
+  };
+  let w = await waitContent(BROWSER.c, url, base);
+  if (!w.ok && human) {
+    const banner = challengeBannerJs(Math.max(1, Math.round(HUMAN_WAIT_MS / 60000)), 'CISTrack 卫星百科卡片更新');
+    console.log('[fetch_wiki_cards] 挑战页未自动通过 — 已在浏览器窗口顶部显示蓝色说明横幅。'
+      + '请在弹出的 Edge 窗口完成人机验证；本页最多再等 ' + Math.round(HUMAN_WAIT_MS / 1000)
+      + ' 秒，超时自动放弃（现有数据保留）。');
+    w = await waitContent(BROWSER.c, url, {
+      tries: 1, waitMs: HUMAN_WAIT_MS, pollMs: 1500,
+      contentProbe: contentProbe || '', settleMs: 800,
+      onChallenge: () => { BROWSER.c.ev(banner).catch(() => {}); },
+    });
+  }
   if (!w.ok && (tries || 3) > 1) {
     console.log('   …挑战页未过（已等 ' + (waitSec || 180) + 's，title=' + JSON.stringify(w.title) + '）');
   }
@@ -294,7 +310,7 @@ const EXTRACT = `(function () {
       + 'b.querySelectorAll("tr").forEach(function(tr){if(tr.children.length===2)n++;});return n>=3;})()';
     for (const x of todo) {
       const url = HOST + '/wiki/' + encodeURIComponent(x.t);
-      const ok = await goto(url, 2, 180, CARD_PROBE);
+      const ok = await goto(url, 1, 60, CARD_PROBE, true);
       if (!ok) { console.log('   !! ' + x.t + ' 没过挑战', ); failed++; FAILS.push({ title: x.t, reason: '未过挑战/无 infobox' }); continue; }
       let got = null;
       try { got = await ev(EXTRACT); } catch (e) { got = null; }

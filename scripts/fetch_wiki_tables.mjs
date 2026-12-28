@@ -69,10 +69,11 @@ const PAGES = [
 //      2s ~ >136s 剧烈波动；而这个目录里已存着 `cf_clearance` cookie，首屏 1.6~2.0s。
 //      `fetch_wiki_cards.mjs` 也**共用这同一个目录**（两个脚本串行跑，不抢锁）。
 // ★ 819AF5：profile 统一为 wiki 链路共享目录（scripts/cdp.mjs sharedProfileDir）——
-//   cf_clearance 由 fetch_wiki 的 headed 班次人工点验证后写入，本脚本（headless）
-//   直接复用；旧名 'edge-profile-fetch-wiki-tables' 弃用（旧 cookie 已过期，无损失）。
+//   ★ 819AF7：改为 headed —— 实测共享 profile 下 headless 仍被 Turnstile 额外扣分
+//   （cards.asOf 12-19 停更、发射记录页 12-26/27 连续"请稍候…"）；统一 headed 与
+//   fetch_wiki / fetch_wiki_cards 同指纹，bat 串行执行不抢 profile 锁。
 const PROFILE = sharedProfileDir();
-const BROWSER = await openBrowser({ profileDir: PROFILE, tmpRoot: TMPROOT, bootMs: 30000 });
+const BROWSER = await openBrowser({ profileDir: PROFILE, headed: true, tmpRoot: TMPROOT, bootMs: 30000 });
 const { c } = BROWSER;
 const send = (m, p) => c.send(m, p);
 const ev = (e, aw) => c.ev(e, aw);

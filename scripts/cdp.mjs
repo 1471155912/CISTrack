@@ -395,6 +395,23 @@ export async function waitContent(c, url, opt = {}) {
 }
 
 /**
+ * 挑战页蓝色说明横幅的注入 JS（819AF5 首用于 fetch_wiki.mjs，819AF7 抽到此处供全链复用）。
+ * 用户要求："提示信息要写清楚怎么回事避免我忘记" —— 横幅写明任务性质、要做什么、不操作会怎样。
+ */
+export function challengeBannerJs(humanMin, tag) {
+  const label = tag || 'CISTrack 卫星百科数据更新任务';
+  return '(function(){if(document.getElementById("cistrack-hint"))return "already";'
+    + 'var d=document.createElement("div");d.id="cistrack-hint";'
+    + 'd.style.cssText="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
+    + 'background:#1a6cff;color:#fff;padding:14px 20px;font:15px/1.6 system-ui,sans-serif;'
+    + 'box-shadow:0 2px 10px rgba(0,0,0,.45)";'
+    + 'd.innerHTML="<b>' + label + '</b> — 请在本页完成 Cloudflare 人机验证（通常是一个复选框）。'
+    + '完成后任务会自动继续抓取并关闭本窗口；现在不方便的话什么都不做，约 ' + humanMin
+    + ' 分钟后任务自动放弃，现有数据不受影响。（CISTrack data refresh — please complete the verification above.)";'
+    + 'document.body.appendChild(d);return "injected";})()';
+}
+
+/**
  * 一次性的"浏览器可用性自检" —— 供 CI / 计划任务在跑真正的抓取前先确认环境。
  * 不联网，只验证：找得到浏览器 + 能起来 + 能连 CDP + 能求值。
  * @returns {Promise<{ok:boolean, exe?:string, err?:string}>}

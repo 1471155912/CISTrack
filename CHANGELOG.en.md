@@ -4265,6 +4265,18 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
 
+## [V2.0.0.819AF7] — 2026-12-28 (L2 round 2: guard audit + #16 sharded inline history + wiki card recovery)
+
+Three authorized items shipped in this release:
+
+1. **Guard audit** (per §3.1 "our code vs. external world" rule): split 5 hard assertions that mixed external data snapshots with product invariants — L1-15 epoch badge (implementation guard stays red; zero-badge becomes soft WARN), test-satellite/constellation historical batch metadata, two O-1 "≤10 satellites" self-checks, A6 lone-satellite option count, A18/Q41 GEO compression note. L1-15 and A18/Q41 now assert behavioral invariants (badge/note matches actual data state) instead of hardcoded snapshots. Product invariants (A7 same-batch layer, A9 layer structure, i18n) remain hard gates.
+2. **#16 inline history switched to v2 shard encoding** (shared with external shards): `mkdata.mjs` adds `encodeHistLite()` (group by satellite, store start day + day offsets, semi-major axis as `(sma−6000)×10`); `app.js` `climbRaw()` adds `decodeHistLiteInline()` to decode back to internal triples, so the rendering layer is untouched. Inline hist 445 KB → 155 KB (−65%), `satdata.json` 601 KB → 303 KB, single-file HTML 1.98 MB → 1.69 MB (−14.9%). Two regression guards added (encoding format + size <400 KB).
+3. **Wiki card fetch recovery** (`cards.asOf` stalled since 12-19): 819AF5 only switched `fetch_wiki.mjs` to headed; the other three fetchers stayed headless and were challenged by Turnstile. Now all four use headed + shared profile, with the challenge banner extracted to `cdp.mjs` `challengeBannerJs()`. Verified: all 37 cards fetched, 0 failures, `cardsAsOf` advanced to 2026-12-28 18:27, D4 staleness warning cleared; new guard enforces headed consistency across all four scripts.
+
+Also includes three hotfixes after 819AF6: A7 batch-layer fallback (Q27 rule: fall back to batch median when no matching inclination layer exists), A9 cluster count switched to `assertData()`, and CI mirror retry refreshing SRC (single-writer convergence for Gitee).
+
+Verification: `mkdata → build → release ×2 (idempotent) → smoke 1040 PASS / 0 FAIL / 0 WARN / 0 DOC / SKIP 5`; `guard_lint` 0 violations; `privacy_check` 0 hits.
+
 ## [V2.0.0.819AF6] — 2026-12-23 (root-cause fix for CF-blocked datacenter runner red runs: home-fallback branch)
 
 > Since 12-21 22:45 UTC Cloudflare tightened access from Azure datacenter IPs (the same

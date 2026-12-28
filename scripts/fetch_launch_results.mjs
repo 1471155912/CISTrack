@@ -141,8 +141,9 @@ const HAS_LAUNCH_TABLE = `(() => {
 async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
   // V1.8.0：本机偶发「浏览器没能在 10s 内启动调试端口」（与残留 msedge 进程争抢有关）→
   //   等待窗口 30s，并由主流程对这一整年再重试 3 次。
-  // ★ 819AF5：共享 profile —— cf_clearance 由 fetch_wiki（headed）写入后本脚本复用。
-  const h = await openBrowser({ profileDir: sharedProfileDir(), tmpRoot: TMPROOT, bootMs: 30000 });
+  // ★ 819AF7：共享 profile + headed —— 实测 headless 复用 cookie 仍被 CF 挑战
+  //   （12-26/27 发射记录页连续"请稍候…"），与 fetch_wiki 统一可见窗口指纹。
+  const h = await openBrowser({ profileDir: sharedProfileDir(), headed: true, tmpRoot: TMPROOT, bootMs: 30000 });
   try {
     const { c } = h;
     // 过 WAF：**标题 + 内容探针双判据**（详见 scripts/cdp.mjs `waitContent`；

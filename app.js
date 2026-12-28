@@ -19,7 +19,7 @@ var COAST = window.COAST_DATA || [];
 //   并修掉了它下面的四个真缺陷（lsqRateDay 分母退化、已再入伪在轨数据、
 //   la/abn 漏白名单、en 漏 build()）。**旧版本的判读口径与新版本不完全等价**，
 //   所以按语义化版本的原则升主版本号，而不是继续在 1.9.x 上打补丁。
-var VERSION = 'V2.0.0.819AF6';         // 819AF6 = CF 挡数据中心 runner 红跑根治（refresh 本机补位降级分支 + bat 补位常态化）         // ★ 819AF 系列（用户定稿）：大范围改动的特殊版本号          // 页脚版本号，后续更新在此改动
+var VERSION = 'V2.0.0.819AF7';         // 819AF7 = L2 第二轮（守卫体系复核 + #16 内嵌历史 v2 分片编码 + wiki 卡片抓取恢复）         // ★ 819AF 系列（用户定稿）：大范围改动的特殊版本号          // 页脚版本号，后续更新在此改动
 
 // ---------------------------------------------------------------- V1.3.7：TLE 分组差分解码
 // 构建脚本按发射批次（COSPAR 前缀）把「名称+两行要素」压成公共模板 + 每颗星的差异串，
@@ -12578,10 +12578,28 @@ var CLIMB_DEF = { pick: '', take: 'sma' };
 var CLIMB_RE = RE;
 
 // ---------------------------------------------------------------- 历史数据 → 曲线
+/** 把内嵌 v2 分片就地解回内部三元组 [norad, ms, sma]（与外挂分片 decodeHistShard 同一口径） */
+function decodeHistLiteInline(hist) {
+  for (var lk in hist) {
+    var v = hist[lk];
+    if (Array.isArray(v) || !v || v.v !== 2 || !v.sats) continue;
+    var base = isFinite(v.base) ? v.base : 6000;
+    var prec = isFinite(v.prec) && v.prec > 0 ? v.prec : 10;
+    var recs = [];
+    for (var i = 0; i < v.sats.length; i++) {
+      var s = v.sats[i], d = s.d || [], a = s.a || [];
+      for (var k = 0; k < d.length && k < a.length; k++) {
+        recs.push([s.n, (s.t0 + d[k]) * 86400000, base + a[k] / prec]);
+      }
+    }
+    hist[lk] = recs;
+  }
+  return hist;
+}
 /** 取本星座的历史点：{ 批次key: [ [norad, ms, sma], … ] }；没有则空对象 */
 function climbRaw() {
   var c = RAW[S.key];
-  return (c && c.hist && typeof c.hist === 'object') ? c.hist : {};
+  return (c && c.hist && typeof c.hist === 'object') ? decodeHistLiteInline(c.hist) : {};
 }
 /** 最小二乘斜率（x 已中心化）—— 返回 km/天 */
 function climbSlope(pts) {
