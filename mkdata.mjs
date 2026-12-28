@@ -1759,7 +1759,13 @@ const ORBIT_ST = (() => {
       const dd = Math.abs(med - L.alt);
       if (dd < bd) { bd = dd; best = L; }
     }
-    if (best) BATCH_LAYER.set(gk, best);
+    // ★ 2026-12-28（Q27 口径落地）：若本批倾角带在 ORB_LAYERS 里没有建出设计层
+    //   （例如 26120 批 55.0° 带稳定星不足），旧实现留空 BATCH_LAYER → 逐星归层也
+    //   无候选层 → 1890 行退化成 `la = 各星自己的 hmax`，同批星历史最高不同就把
+    //   「同批同层」劈开（实测 69322C hmax=455 → la=450，同批其余 3 颗 508 → la=510，
+    //   CI 连续两班 A7 判红）。按 Q27「按星座+批次取中位数统一下发」：无匹配设计层时
+    //   直接以**本批高度中位数（10 km 档位化）**作为批层高，保证同批 la 恒一致。
+    BATCH_LAYER.set(gk, best || { alt: Math.round(med / 10) * 10, inc: g.band });
   }
   // ③ 逐星归层（批层优先；退路保留逐星最近层，供没有批次归属的星使用）
   for (const [, x] of rows) {
