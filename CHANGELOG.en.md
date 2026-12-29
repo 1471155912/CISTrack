@@ -4265,6 +4265,19 @@ The first deliverable version: main title rewritten; rocket links added to the l
 > uses the npm-legal prerelease form `2.0.0-819AF2`. Next campaign round = 819AF3.
 
 
+## [V2.0.0.819AF8] — 2026-12-30 (L2 round 3: background fetching + bulk in-page card fetch + #17/#18/#20 wrap-up)
+
+All remaining L2 backlog shipped in this authorized release.
+
+1. **Background fetching** (driven by a 5-mode experiment): Cloudflare only penalizes the headless fingerprint; "headed but not visible" (minimized / off-screen / small window) all pass. All four fetchers now run headed + `minimize: true` (`cdp.mjs` adds `minimizeWindow()` / `restoreWindow()`), so windows no longer pop up or steal focus; when the cookie expires the window is restored to the foreground with the blue banner for one click, then re-minimized.
+2. **Bulk in-page card fetch**: `fetch_wiki_cards.mjs` switched from per-page navigate (~12.6s/page, 38 pages = 8 min) to "seed page passes challenge → same-origin `fetch()` in page context (cookies/TLS carried automatically — no more bare-HTTP 403) → DOMParser parsing with the same field mapping → challenge pages retried by the Node side after human verification". Verified: `--force` full 38 cards in **55.8s** (8.6× faster), 0 failures; scales to hundreds of entries.
+3. **#17 snapshots carry a build ID**: `release.mjs` writes `CISTrack_v<version>+<UTC build id>.html` (distinct filenames per build, immutable labels); prune regex/sort key updated; CI data runs no longer call `release.mjs` (snapshots are produced only at local release, no longer overwritten every run).
+4. **#18 reproducible builds**: `mkdata.mjs` introduces **data epoch** `DATA_EPOCH` = newest TLE epoch in the store (replaces wall clock for the 180-day window, layered sampling, 30-day drift, just-launched checks); `generated` is pinned to the **data calendar bucket** (UTC 00:00 of the epoch day) — rebuilding the same data on another day is **byte-identical** (verified with cmp).
+5. **#20 separated publishing (minimal viable)**: CI data runs commit only `data/`, `history/`, `wiki.json` etc. (`git add -A` then reset the HTML); the main artifact and snapshots are built and pushed only at local release. Online freshness is served by three channels: `history/` external shards (updated every run) + runtime TLE refresh (TLE_SRC) + the `wiki.json` sidecar; `H34` auto-skips on CI (snapshot lag there is by design).
+6. **Data hygiene & translation**: `normBatchName()` strips trailing **citation markers** (`[2]` superscripts leaked into the 23190 batch name and surfaced as Chinese in EN UI); `batchName()` adds the "number-first, bracketed note" form (`卫星互联网技术试验卫星03（CX-19）` → `WHJSW 03 (CX-19)`).
+
+Verification: `mkdata → build → release ×2 → guard_lint 0 → privacy_check 0 → smoke 1044 PASS / 0 FAIL / 0 WARN / 0 DOC / SKIP 5`; 5 new guards (backgrounding / bulk fetch / #17 / #18 / #20); HTML 1.69 MB.
+
 ## [V2.0.0.819AF7] — 2026-12-28 (L2 round 2: guard audit + #16 sharded inline history + wiki card recovery)
 
 Three authorized items shipped in this release:

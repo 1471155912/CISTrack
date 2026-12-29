@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';   // ★ V1.9.9（B1）：与 tables 脚本共用同一个**预热过的** profile
-import { openBrowser, waitContent, sharedProfileDir, challengeBannerJs } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir, challengeBannerJs, restoreWindow, minimizeWindow, CHALLENGE_RE } from './cdp.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'data', 'wiki_cards.json');
 const WIKI_JSON = path.join(ROOT, 'wiki.json');
@@ -142,7 +142,9 @@ let BROWSER = null;      // { c, cleanup }
 const send = (m, p) => BROWSER.c.send(m, p);
 const ev = (expr, aw) => BROWSER.c.ev(expr, aw);
 async function connect() {
-  BROWSER = await openBrowser({ profileDir: PROFILE, headed: true, tmpRoot: tmpRoot(), bootMs: 30000 });
+  // ★ 819AF8：headed + minimize —— 默认最小化到任务栏（实测 CF 放行「headed 但不可见」），
+  //   不再反复弹窗干扰用户；cookie 失效时 restoreWindow() 还原到前台请用户点一次。
+  BROWSER = await openBrowser({ profileDir: PROFILE, headed: true, minimize: true, tmpRoot: tmpRoot(), bootMs: 30000 });
   return BROWSER;
 }
 /** 打开一个 URL 并等 Cloudflare 挑战过去（标题 + 内容双判据，见 cdp.mjs） */
@@ -158,9 +160,11 @@ async function goto(url, tries, waitSec, contentProbe, human) {
   };
   let w = await waitContent(BROWSER.c, url, base);
   if (!w.ok && human) {
+    // ★ 819AF8：窗口还最小化着用户根本看不到横幅 —— 先还原到前台再注入横幅。
+    await restoreWindow(BROWSER.c);
     const banner = challengeBannerJs(Math.max(1, Math.round(HUMAN_WAIT_MS / 60000)), 'CISTrack 卫星百科卡片更新');
-    console.log('[fetch_wiki_cards] 挑战页未自动通过 — 已在浏览器窗口顶部显示蓝色说明横幅。'
-      + '请在弹出的 Edge 窗口完成人机验证；本页最多再等 ' + Math.round(HUMAN_WAIT_MS / 1000)
+    console.log('[fetch_wiki_cards] 挑战页未自动通过 — 已把浏览器窗口还原到前台并显示蓝色说明横幅。'
+      + '请完成人机验证；本页最多再等 ' + Math.round(HUMAN_WAIT_MS / 1000)
       + ' 秒，超时自动放弃（现有数据保留）。');
     w = await waitContent(BROWSER.c, url, {
       tries: 1, waitMs: HUMAN_WAIT_MS, pollMs: 1500,
@@ -174,59 +178,7 @@ async function goto(url, tries, waitSec, contentProbe, human) {
   return w.ok;
 }
 
-// ---------------------------------------------------------------- 解析
-const EXTRACT = `(function () {
-  function txt(el) { return el ? String(el.textContent || '').replace(/\\s+/g, ' ').trim() : ''; }
-  var box = document.querySelector('.infobox, table.infobox, .portable-infobox') ||
-            document.querySelector('.mw-parser-output table');
-  var fields = {};
-  if (box) {
-    box.querySelectorAll('tr').forEach(function (tr) {
-      var cs = tr.children;
-      if (cs.length === 2) {
-        var k = txt(cs[0]).replace(/[:：]$/, ''), v = txt(cs[1]);
-        if (k && v && k.length <= 20) fields[k] = v;
-      }
-    });
-    // 灰机的 infobox 也可能是 label/data 两列 div
-    box.querySelectorAll('.infobox-label, .pi-data-label').forEach(function (l) {
-      var k = txt(l).replace(/[:：]$/, ''), v = txt(l.nextElementSibling);
-      if (k && v) fields[k] = v;
-    });
-  }
-  var all = txt(box || document.body);
-  function pick(names) {
-    for (var i = 0; i < names.length; i++) if (fields[names[i]]) return fields[names[i]];
-    return '';
-  }
-  var norad = pick(['NORAD', 'NORAD 编号', 'NORAD编号']);
-  if (!norad) { var m = /NORAD\\s*(\\d{4,6})/.exec(all); if (m) norad = m[1]; }
-  var cospar = pick(['国际卫星标识符', 'COSPAR', 'COSPAR 编号']);
-  if (!cospar) { var c2 = /(\\d{4}-\\d{3}[A-Z]{0,3})/.exec(all); if (c2) cospar = c2[1]; }
-  // ★★ V1.9.9（P1-C）：英文名在 .infobox-above 的第 2 段，不在任何 label 行里。
-  //   实测 4 例（2026-10-19）：08组B星 → WHJSW 08 B；EUHT → EUHT Technology Test Satellite；
-  //   03 → WHJSW 03；α阶段A → KL-Alpha A。而 hasEnRow 全部为 false ——
-  //   旧实现 pick(['英文名', …]) 永远返回空串。
-  //   ⚠️ 本段在模板字符串里：注释中**不能出现反引号**（会提前结束字符串，已踩一次）。
-  var above = [];
-  try {
-    var ab = document.querySelector('.infobox-above');
-    if (ab) {
-      above = String(ab.innerHTML).split(/<br\\s*\\/?>/i).map(function (x) {
-        var d = document.createElement('div'); d.innerHTML = x; return txt(d);
-      }).filter(Boolean);
-    }
-  } catch (e) { above = []; }
-  var zhName = above[0] || txt(document.querySelector('#firstHeading, .page-header__title')) ||
-    document.title.replace(/\\s*-\\s*卫星百科.*$/, '');
-  var enName = above[1] || pick(['英文名', '英文名称', 'English name', 'English']);
-  return {
-    zh: zhName,
-    en: enName,
-    norad: norad, cospar: cospar,
-    fields: fields, parsed: Object.keys(fields).length >= 3
-  };
-})()`;
+
 
 // ---------------------------------------------------------------- 主流程
 (async () => {
@@ -300,38 +252,151 @@ const EXTRACT = `(function () {
     console.log('需要抓取 ' + todo.length + ' 个' + (NO_API ? '（全部：逐页比对）' :
       '（其余 ' + (titles.length - todo.length) + ' 个 revid 未变，复用旧数据）'));
 
-    // ③ 抓卡片
+    // ③ 抓卡片 —— ★ 819AF8：**页内批量 fetch + DOMParser 解析**（速度与打扰的双根治）。
+    //   旧实现逐页 Page.navigate 等渲染（实测 ~12.6s/页，38 页 8 分钟；词条涨到上百页线性恶化），
+    //   且每个脚本各自开关浏览器窗口反复打扰用户。新实现：
+    //     a. 用第一个词条页当"种子"过挑战（默认最小化窗口，失效时还原到前台+横幅请用户点一次）；
+    //     b. 在已过挑战的页面上下文里用**同源 fetch()** 批量取 HTML —— cookie 与 TLS 自动带上，
+    //        CF 放行（老版本"裸 HTTP 直抓被 403"的问题不存在：这仍是真实浏览器上下文）；
+    //     c. DOMParser 解析 infobox（与 BULK parseOne 同一套字段口径）；
+    //     d. 检测到挑战页 HTML → restoreWindow + 横幅 → 人工验证后仅对失败词条重试一轮。
+    //   实测 38 页 ~35s（含批间限速间隔），批量可扩展到数百词条。
     const cards = {};
     Object.keys(oldCards).forEach((k) => { cards[k] = oldCards[k]; });   // 先拷贝旧数据
-    // 卡片页的内容探针 = infobox 里至少攒到 3 个字段（与下面 EXTRACT 的 `parsed` 同口径）。
+    // 卡片页的内容探针 = infobox 里至少攒到 3 个字段（与 parseOne 的 `parsed` 同口径）。
     //   光标题正常不算过 —— 这正是 V1.9.3 那次"挑战页被当成功"的教训。
     const CARD_PROBE = '(()=>{var b=document.querySelector(".infobox, table.infobox, .portable-infobox")'
       + '||document.querySelector(".mw-parser-output table");if(!b)return false;var n=0;'
       + 'b.querySelectorAll("tr").forEach(function(tr){if(tr.children.length===2)n++;});return n>=3;})()';
-    for (const x of todo) {
-      const url = HOST + '/wiki/' + encodeURIComponent(x.t);
-      const ok = await goto(url, 1, 60, CARD_PROBE, true);
-      if (!ok) { console.log('   !! ' + x.t + ' 没过挑战', ); failed++; FAILS.push({ title: x.t, reason: '未过挑战/无 infobox' }); continue; }
-      let got = null;
-      try { got = await ev(EXTRACT); } catch (e) { got = null; }
-      if (!got || !got.zh) { console.log('   !! ' + x.t + ' 解析失败'); failed++; FAILS.push({ title: x.t, reason: '解析失败（无中文名）' }); continue; }
-      const rev = revs[x.t] || {};
-      const payload = {
-        zh: got.zh, en: got.en || '', norad: got.norad ? parseInt(got.norad, 10) : 0,
-        cospar: got.cospar || '', parsed: !!got.parsed, fields: got.fields || {}
-      };
-      const hash = HASH(payload);
-      const prev = oldCards[x.t];
-      if (!FORCE && prev && prev.hash === hash) {
-        // 内容一字未变 → 复用旧条目（连 revid 一起保留），别把"没变"写成"抓了一遍"
-        cards[x.t] = prev;
-        console.log('   = ' + x.t + '（内容未变，复用）');
-        await sleep(300);
-        continue;
+    if (todo.length) {
+      const seedUrl = HOST + '/wiki/' + encodeURIComponent(todo[0].t);
+      const seeded = await goto(seedUrl, 1, 60, CARD_PROBE, true);
+      if (!seeded) {
+        todo.forEach((x) => { failed++; FAILS.push({ title: x.t, reason: '未过挑战（种子页）' }); });
+      } else {
+        // 与下方 parseOne 同一套字段口径，但根节点换成 DOMParser 解析出的 doc。
+        const BULK = `(async function () {
+          var titles = ${JSON.stringify(JSON.stringify(todo.map((x) => x.t)))};
+          titles = JSON.parse(titles);
+          function parseOne(html) {
+            var doc = new DOMParser().parseFromString(html, 'text/html');
+            function txt(el) { return el ? String(el.textContent || '').replace(/\\s+/g, ' ').trim() : ''; }
+            var box = doc.querySelector('.infobox, table.infobox, .portable-infobox') ||
+                      doc.querySelector('.mw-parser-output table');
+            var fields = {};
+            if (box) {
+              box.querySelectorAll('tr').forEach(function (tr) {
+                var cs = tr.children;
+                if (cs.length === 2) {
+                  var k = txt(cs[0]).replace(/[:：]$/, ''), v = txt(cs[1]);
+                  if (k && v && k.length <= 20) fields[k] = v;
+                }
+              });
+              box.querySelectorAll('.infobox-label, .pi-data-label').forEach(function (l) {
+                var k = txt(l).replace(/[:：]$/, ''), v = txt(l.nextElementSibling);
+                if (k && v) fields[k] = v;
+              });
+            }
+            var all = txt(box || doc.body);
+            function pick(names) { for (var i = 0; i < names.length; i++) if (fields[names[i]]) return fields[names[i]]; return ''; }
+            var norad = pick(['NORAD', 'NORAD 编号', 'NORAD编号']);
+            if (!norad) { var m = /NORAD\\s*(\\d{4,6})/.exec(all); if (m) norad = m[1]; }
+            var cospar = pick(['国际卫星标识符', 'COSPAR', 'COSPAR 编号']);
+            if (!cospar) { var c2 = /(\\d{4}-\\d{3}[A-Z]{0,3})/.exec(all); if (c2) cospar = c2[1]; }
+            var above = [];
+            try {
+              var ab = doc.querySelector('.infobox-above');
+              if (ab) {
+                above = String(ab.innerHTML).split(/<br\\s*\\/?>/i).map(function (x) {
+                  var d = doc.createElement('div'); d.innerHTML = x; return txt(d);
+                }).filter(Boolean);
+              }
+            } catch (e) { above = []; }
+            var zhName = above[0] || txt(doc.querySelector('#firstHeading, .page-header__title')) ||
+              (doc.title || '').replace(/\\s*-\\s*卫星百科.*$/, '');
+            var enName = above[1] || pick(['英文名', '英文名称', 'English name', 'English']);
+            return { zh: zhName, en: enName, norad: norad, cospar: cospar,
+              fields: fields, parsed: Object.keys(fields).length >= 3 };
+          }
+          // ★ 819AF8：挑战判据用 cdp.mjs 的全仓库唯一权威（构造期注入 source，避免判据分叉）。
+          var CHAL_RE = new RegExp(${JSON.stringify(CHALLENGE_RE.source)}, 'i');
+          function isChallenge(h) {
+            if (!h) return true;
+            return CHAL_RE.test(h.slice(0, 3000));
+          }
+          var out = {};
+          var pending = titles.slice();
+          for (var round = 0; round < 2 && pending.length; round++) {
+            if (round) await new Promise(function (d) { setTimeout(d, 3000); });
+            var list = pending; pending = [];
+            var CHUNK = 6;
+            for (var i = 0; i < list.length; i += CHUNK) {
+              var batch = list.slice(i, i + CHUNK);
+              var rs = await Promise.all(batch.map(function (t) {
+                return fetch('/wiki/' + encodeURIComponent(t), { credentials: 'same-origin' })
+                  .then(function (r) { return r.text(); })
+                  .then(function (h) { return { t: t, h: h }; })
+                  .catch(function (e) { return { t: t, h: null }; });
+              }));
+              for (var j = 0; j < rs.length; j++) {
+                var r = rs[j];
+                if (!r.h) { out[r.t] = { error: 'fetch failed' }; continue; }
+                if (isChallenge(r.h)) { pending.push(r.t); continue; }
+                var p = parseOne(r.h);
+                if (p && p.zh) out[r.t] = p; else out[r.t] = { error: 'parse failed' };
+              }
+              await new Promise(function (d) { setTimeout(d, 350); });
+            }
+          }
+          return JSON.stringify(out);
+        })()`;
+        // BULK 是**纯页面代码**（fetch/parse），挑战重试由 Node 侧编排：第一轮结束后若有
+        // challenge 词条 → restoreWindow + 横幅（Node 侧 CDP，页面里调不到）→ 人工验证 →
+        // 只对失败词条再跑一轮。
+        const bulkExpr = (titleList) => BULK.slice(0, BULK.indexOf('var titles = '))
+          + 'var titles = ' + JSON.stringify(JSON.stringify(titleList)) + ';\n'
+          + 'titles = JSON.parse(titles);\n'
+          + BULK.slice(BULK.indexOf('titles = JSON.parse(titles);') + 'titles = JSON.parse(titles);'.length);
+        let bulk = null;
+        try { bulk = JSON.parse(await ev(bulkExpr(todo.map((x) => x.t)), true)); } catch (e) { bulk = null; }
+        const challenged = bulk ? Object.keys(bulk).filter((k) => bulk[k] && bulk[k].error === 'challenge') : [];
+        if (challenged.length) {
+          await restoreWindow(BROWSER.c);
+          const banner = challengeBannerJs(Math.max(1, Math.round(HUMAN_WAIT_MS / 60000)), 'CISTrack 卫星百科卡片更新');
+          console.log('[fetch_wiki_cards] 批量抓取遇到 ' + challenged.length + ' 个挑战页 — 窗口已还原到前台，'
+            + '请完成人机验证（最多等 ' + Math.round(HUMAN_WAIT_MS / 1000) + ' 秒）。');
+          await goto(seedUrl, 1, 1, CARD_PROBE, true);
+          try {
+            const r2 = JSON.parse(await ev(bulkExpr(challenged), true));
+            bulk = Object.assign(bulk || {}, r2);
+          } catch (e) { /* 保留第一轮结果 */ }
+        }
+        for (const x of todo) {
+          const got = bulk && bulk[x.t];
+          if (!got || got.error) {
+            console.log('   !! ' + x.t + ' → ' + (got && got.error ? got.error : '无结果'));
+            failed++; FAILS.push({ title: x.t, reason: got && got.error ? got.error : '无结果' });
+            continue;
+          }
+          const rev = revs[x.t] || {};
+          const payload = {
+            zh: got.zh, en: got.en || '', norad: got.norad ? parseInt(got.norad, 10) : 0,
+            cospar: got.cospar || '', parsed: !!got.parsed, fields: got.fields || {}
+          };
+          const hash = HASH(payload);
+          const prev = oldCards[x.t];
+          if (!FORCE && prev && prev.hash === hash) {
+            // 内容一字未变 → 复用旧条目（连 revid 一起保留），别把"没变"写成"抓了一遍"
+            cards[x.t] = prev;
+            console.log('   = ' + x.t + '（内容未变，复用）');
+            continue;
+          }
+          cards[x.t] = Object.assign({ revid: rev.revid || 0, ts: rev.ts || '', hash: hash }, payload);
+          console.log('   ✓ ' + x.t + ' → ' + (got.en || '(无英文名)') + ' / NORAD ' + (got.norad || '?'));
+        }
+        // 抓完把窗口再收回去（用户点过验证后窗口在前台）。
+        try { await minimizeWindow(BROWSER.c); } catch (e) {}
       }
-      cards[x.t] = Object.assign({ revid: rev.revid || 0, ts: rev.ts || '', hash: hash }, payload);
-      console.log('   ✓ ' + x.t + ' → ' + (got.en || '(无英文名)') + ' / NORAD ' + (got.norad || '?'));
-      await sleep(700);
     }
 
     // ④ 落盘

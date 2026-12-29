@@ -7,7 +7,7 @@ name: Update TLE data
 #   数据中心 IP 过不去 WAF —— 那部分由发布方的本地任务负责（非数据中心出口可过）。
 #
 # 两条链路的分工：
-#   本工作流（云端，每 12h）：refresh.mjs → mkdata.mjs → build.mjs → release.mjs
+#   本工作流（云端，每 12h）：refresh.mjs → mkdata.mjs → build.mjs（★ 819AF8：release 移到本地发版时）
 #     产出 = data/ct_*.tle 快照 + 重新打包的 CISTrack.html / CISTrack_v<版本>.html
 #   ★ V1.9.3（2026-10-14）：早期本仓库还有一个本地脚本跑同样的 TLE 链路，
 #     与云端重复；既然云端能做好，本地那份是纯冗余，已移除。
@@ -179,7 +179,10 @@ jobs:
           node scripts/e2e_include_offline.mjs
           node mkdata.mjs
           node build.mjs
-          node release.mjs
+          # ★ 819AF8（L2 #17/#20）：数据班**不再调用 release.mjs**（带版本号快照只在本地发版时产出，
+          #   不再每班被数据覆盖 2MB）；主产物 CISTrack.html 同样不进提交（下方 git add 排除）——
+          #   在线页面的数据新鲜度由三路承担：history/ 外挂分片（本班更新）+ 运行时 TLE 刷新
+          #   （TLE_SRC）+ wiki.json sidecar；内嵌 satdata 只在发版时刷新。
           # 构建成功判据：产物必须存在且含布局占位符已全部替换
           test -s CISTrack.html
           node -e "const s=require('fs').readFileSync('CISTrack.html','utf8'); if(!s.includes('CISTrack')) throw new Error('产物异常'); console.log('产物字节', s.length)"
@@ -258,6 +261,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          # ★ 819AF8（L2 #20）：主产物与带版本号快照**不进数据班提交**（分离发布）。
+          git reset -q -- CISTrack.html CISTrack_v*.html 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "无变化，跳过提交"
             exit 0

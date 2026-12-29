@@ -1593,18 +1593,30 @@ assert('O30-12①：fetch_wiki_cards.mjs 写 cardsAsOf/cardsError，并补丁 wi
   })(), 'scripts/fetch_wiki_cards.mjs');
 // ★ 819AF7：四个 wiki 脚本统一 headed + 共享 profile + 挑战横幅（819AF5 只改了 fetch_wiki，
 //   其余 headless 仍被 CF 拦 → cards.asOf 自 12-19 停更 9 天；这条守卫钉死不再复发）。
-assert('819AF7：四个 wiki 抓取脚本统一 headed + 共享 profile + 挑战横幅说明',
+// ★ 819AF8 升级：全部加 minimize: true（五组对照实测「headed 但不可见」CF 放行——
+//   不再反复弹窗干扰用户），且 challengeBannerJs 之前必须 restoreWindow（最小化时用户看不到横幅）。
+assert('819AF7/819AF8：四个 wiki 抓取脚本统一 headed + minimize + 共享 profile + 横幅前先还原窗口',
   (function () {
     try {
       const cdp = lf(fs.readFileSync(B + '/scripts/cdp.mjs', 'utf8'));
       return /export function challengeBannerJs/.test(cdp) &&
+        /export async function minimizeWindow\(/.test(cdp) &&
+        /export async function restoreWindow\(/.test(cdp) &&
         ['fetch_wiki.mjs', 'fetch_wiki_tables.mjs', 'fetch_wiki_cards.mjs', 'fetch_launch_results.mjs']
           .every(function (f) {
             const s = lf(fs.readFileSync(B + '/scripts/' + f, 'utf8'));
-            return /openBrowser\(\{[^}]*headed: true/.test(s) && /sharedProfileDir\(\)/.test(s);
+            return /openBrowser\(\{[^}]*headed: true/.test(s) && /minimize: true/.test(s) &&
+              /sharedProfileDir\(\)/.test(s) && /restoreWindow\(/.test(s);
           });
     } catch (e) { return false; }
   })(), 'cdp.mjs + 4 个抓取脚本');
+var cardsSrc = null;
+assert('819AF8：卡片走批量页内 fetch（种子页过挑战 → 同源 fetch → DOMParser 解析）',
+  /async function connect\(\)/.test(cardsSrc || (cardsSrc = lf(fs.readFileSync(B + '/scripts/fetch_wiki_cards.mjs', 'utf8')))) &&
+  /new DOMParser\(\)\.parseFromString\(html, 'text\/html'\)/.test(cardsSrc) &&
+  /credentials: 'same-origin'/.test(cardsSrc) &&
+  /var CHUNK = 6/.test(cardsSrc) &&
+  !/goto\(url, 1, 60, CARD_PROBE, true\)/.test(cardsSrc));
 //   ② mkdata 把 cards 带进 build/wiki.json（与页面运行时读的那份同源）
 assert('O30-12②：mkdata 把卡片状态带进 wiki.json（CARDS_STATUS，含从卡片文件现推的退路）',
   (function () {
@@ -7439,12 +7451,37 @@ assert('V1.9.9：引用完整性体检通过（源码里引用的本地文件都
         ((s.match(/"generated":"([^"]+)"/) || [])[1] || '') + '|' + s.length;
     };
     const ver = (fs.readFileSync(path.join(B, 'app.js'), 'utf8').match(/var VERSION = 'V([^']+)'/) || [])[1] || '';
-    const cur = 'CISTrack_v' + ver + '.html';
+    // ★ 819AF8（#17）：快照名带构建 ID（+YYYYMMDDHHmm）—— 动态取 **mtime 最新** 的版本快照比对。
+    const snaps = fs.readdirSync(B).filter(f => /^CISTrack_v\d/.test(f))
+      .map(f => ({ f, m: fs.statSync(path.join(B, f)).mtimeMs })).sort((a, b) => b.m - a.m);
+    const cur = snaps.length ? snaps[0].f : 'CISTrack_v' + ver + '.html';
     const ok = fs.existsSync(path.join(B, cur)) && sig(cur) === sig('CISTrack.html');
+    // ★ 819AF8（L2 #17/#20）：分离发布后，**版本快照只在本地发版时产出**（CI 数据班不再调用
+    //   release.mjs，也不提交 HTML）—— CI 上快照落后主产物是设计使然，不是「少跑 release」。
+    //   ⇒ CI 环境跳过硬判（打印说明），本地仍保留全量校验（发版漏 release 立刻红）。
+    if (process.env.CI) {
+      console.log('SKIP V1.9.5（H34）：CI 数据班不产版本快照（分离发布 #17/#20），发版时本地校验' +
+        '（v快照=' + (fs.existsSync(path.join(B, cur)) ? sig(cur) : '缺') + ' 主产物=' + sig('CISTrack.html') + '）');
+    } else {
     assert('V1.9.5（H34）：最新产物与同名版本快照内容一致（版本 + 数据时间戳 + 体积）—— 不一致即少跑了 release',
       ok, '期望 ' + cur + ' 与 CISTrack.html 同内容；实际 ' +
       (fs.existsSync(path.join(B, cur)) ? 'v快照=' + sig(cur) + ' 主产物=' + sig('CISTrack.html') : '缺 ' + cur));
+    }
   }
+  // ★★ 819AF8：L2 #17/#18/#20 的防回归守卫 ★★
+  const relSrc819af8 = lf(fs.readFileSync(path.join(B, 'release.mjs'), 'utf8'));
+  const wfSrc819af8 = lf(fs.readFileSync(path.join(B, '.github/workflows/update-tle.yml'), 'utf8'));
+  assert('819AF8 #17：release.mjs 快照名带构建 ID 且裁剪正则兼容（两次构建文件名不同、内容可区分）',
+    /const BUILD_ID = new Date\(\)\.toISOString\(\)\.replace\(/.test(relSrc819af8) &&
+    /ARTIFACT = 'CISTrack_v' \+ VER \+ '\+' \+ BUILD_ID/.test(relSrc819af8) &&
+    relSrc819af8.includes('+(\\d{12}))?\\.html$'));
+  assert('819AF8 #18：构建可复现（数据基准时刻=全库最新 TLE 历元；generated=数据日历桶）',
+    /let DATA_EPOCH = 0;/.test(mkCode) && /if \(!DATA_EPOCH\) DATA_EPOCH = Date\.now\(\);/.test(mkCode) &&
+    /const NOW_MS = DATA_EPOCH;/.test(mkCode) &&
+    /DATA\.generated = new Date\(DATA_EPOCH - \(DATA_EPOCH % 86400000\)\)\.toISOString\(\);/.test(mkCode));
+  assert('819AF8 #20：CI 数据班不再调 release.mjs、不提交 HTML（分离发布）',
+    /819AF8（L2 #17\/#20）/.test(wfSrc819af8) && !/^ *node release\.mjs/m.test(wfSrc819af8) &&
+    /git reset -q -- CISTrack\.html CISTrack_v\*\.html/.test(wfSrc819af8));
   // H35：海岸线数据的**性质判据**（"文件在"≠"数据对"：脚本坏了一年而产物照旧存在）
   {
     const c = fs.readFileSync(path.join(B, 'data', 'coast.js.txt'), 'utf8');

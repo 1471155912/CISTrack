@@ -197,6 +197,9 @@ function mergeResults(meta) {
 function normBatchName(payload) {
   let s = String(payload || '').trim();
   if (!s) return '';
+  // ⓪ 剥**引用脚注标记**：词条表格的正文里带 [2] 这类 citation 上标（2026-12-29 实测
+  //   23190 批次名变成了「…（CX-19）[2]」），不剥就会一路带进台账/产物、并在英文侧漏中文。
+  s = s.replace(/\s*\[\d{1,2}\]\s*$/, '').trim();
   // ① 去尾部颗数。★ V2.0.1（R-3）：原来这里是**两条**正则（第二条注释写 defensive），
   //   实际第一条已覆盖 `(9)` / `（共10颗）` 两种形态，第二条是同一件事的兜底 —— 合并成一条。
   //   容忍：全/半角括号、`共`、`颗`、空格。
@@ -1141,7 +1144,7 @@ function auditCountsCoverage(tag, launchKeys, counts, ledger) {
     const row = ledger && ledger[k];
     const d = Array.isArray(row) ? row[1] : (row && row.d);
     const t = d ? Date.parse(String(d).replace(' ', 'T')) : NaN;
-    return Number.isFinite(t) && (Date.now() - t) / 86400000 < GRACE_DAYS;
+    return Number.isFinite(t) && (DATA_EPOCH - t) / 86400000 < GRACE_DAYS;   // ★ 819AF8（#18）
   };
   const missAll = launchKeys.filter((k) => !isFail(k) && (!counts[k] || !(counts[k].n > 0)));
   const miss = missAll.filter((k) => !isTooNew(k));
@@ -1314,7 +1317,9 @@ function manufacturerMap(launches) {
 }
 
 const DATA = {
-  generated: new Date().toISOString(),
+  // ★ 819AF8（#18）：generated 写盘前固定为 **数据日历桶**（最新历元当天的 UTC 00:00）——
+  //   同数据隔天重建不再产生时间戳 diff（CI 数据班 diff 趋近零）。
+  generated: new Date().toISOString(),   // ★ 819AF8（#18）：写盘前覆盖为数据日历桶（见 writeFileSync 前）
   source: 'CelesTrak GP（NORAD 空间目标目录）· 多源补漏（分组 + 名称 + 编号反查）',
   // V1.9.1：satcat 是否可用。false ⇒ 已再入标记 / goneCount / 搜索补池 三处为空是"输入缺失"导致的，
   //   不是"确实没有这类对象"—— smoke 与 CI 靠这个字段区分这两种情况（否则恒空的断言毫无意义）。
@@ -1477,6 +1482,17 @@ for (const [bk, LED] of [['gw', GW_LEDGER], ['qf', QF_LEDGER]]) {
   for (const k of Object.keys(LED || {})) HIST_KEYS[k] = { key: bk };
 }
 const HIST = loadHistory();
+// ★ 819AF8（L2 #18）：**数据基准时刻 = 全库最新 TLE 历元**（不是墙钟）。
+//   同一份数据无论哪天重建，窗口/采样/时间戳都以它为基准 → 「隔天重建 git status 干净」；
+//   CI 数据班（补位副本数据不变）的产物 diff 也因此趋近于零（配合 DATA.generated 固定桶）。
+//   数据为空（极端异常）时退回墙钟，行为不劣于旧版。
+let DATA_EPOCH = 0;
+for (const bk of ['gw', 'qf']) {
+  for (const key of Object.keys(HIST.out[bk])) {
+    for (const r of HIST.out[bk][key]) if (r[1] > DATA_EPOCH) DATA_EPOCH = r[1];
+  }
+}
+if (!DATA_EPOCH) DATA_EPOCH = Date.now();
 
 // ---------------------------------------------------------------- V1.9.2（A7）：在轨状态三态
 // 任务清单 A7 要求卫星表「在轨状态」列分**三态**（在轨 / 正在变轨 / 已再入），
@@ -1564,7 +1580,7 @@ const ORBIT_ST = (() => {
     return xs.reduce((a, v, i) => a + (v - mx) * (ys[i] - my), 0) / den;
   };
   const GEO_SMA = 42000; // GEO 判据：半长轴 ≥ 42000 km（对应周期 ≈1436 min，即 Q46 的口径）
-  const now = Date.now();
+  const now = DATA_EPOCH;   // ★ 819AF8（#18）：以数据历元为「现在」，重建可复现
 
   // UTC+8 日期（清单要求「进入工作轨道日期」按 UTC+8）
   const ymd8 = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
@@ -1845,7 +1861,7 @@ const ORBIT_ST = (() => {
       const settled = (x.flatTail && x.dist !== null && x.dist <= ARRIVE_KM) ||
         (x.rise7 !== null ? x.rise7 < CREEP_TH : !x.moving);
       const rising = !settled;
-      orb = (inLayer && !rising) ? 0 : ((Date.now() - x.pts[0][0] <= WIN * DAY) ? 1 : 0);
+      orb = (inLayer && !rising) ? 0 : ((DATA_EPOCH - x.pts[0][0] <= WIN * DAY) ? 1 : 0);
       why = 'thin'; nThin++;
     } else if (x.layer && x.dist !== null && x.dist <= NEAR && (
                  // ① 已停平且贴层（≤ ARRIVE_KM）→ 到位。不必等 7 天窗彻底干净。
@@ -2289,7 +2305,7 @@ DATA.qf.phases = CLIMB_PH.qf;
 //   · **外挂 build/history.json** —— 与 HTML 同目录托管，页面加载后 fetch 覆盖，完整版；
 //   · **satdata 里只留一份精简兜底**（BUNDLE_* 口径）—— 保证本地 file:// 双击打开也有曲线可看。
 // 两者都经过同一套 pruneRecords 容量治理，故任何一边都不会失控。
-const NOW_MS = Date.now();
+const NOW_MS = DATA_EPOCH;   // ★ 819AF8（#18）：采样窗口以数据历元为基准
 // ★★ V2.0.0.630 紧急修补（2026-10-22 用户报「变轨图左侧一大片空白 + 空白里有拐点虚线」）★★
 //   病根：兜底窗口 60 天，而**变轨图的横轴左端取的是"发射日 vs 数据首点"的较早者**。
 //     于是打开本地 HTML（file:// 取不到 history/ 分片）时：数据只剩最近 60 天（如从 08-24 起），
@@ -2501,6 +2517,8 @@ if (OMM_MISSING.length) {
     });
   });
   if (_nmFixed) console.log('[mkdata] 名称消毒：清洗 ' + _nmFixed + ' 个含注入字符的字段');
+  // ★ 819AF8（#18）：generated = 数据日历桶（DATA_EPOCH 所在日的 UTC 00:00）——同数据重建完全一致。
+  DATA.generated = new Date(DATA_EPOCH - (DATA_EPOCH % 86400000)).toISOString();
   fs.writeFileSync(path.join(BUILD, 'satdata.json'), JSON.stringify(DATA), 'utf8');
   console.log('satdata.json bytes=', fs.statSync(path.join(BUILD, 'satdata.json')).size);
 }

@@ -1,20 +1,14 @@
 {
  "_src": "https://sat.huijiwiki.com",
- "_checkedAt": "2026-12-29 23:56",
- "_force": false,
- "cardsAsOf": "2026-12-29 23:56",
- "cardsError": "本轮 1 个词条未过挑战/解析失败，相关卡片沿用上次数据",
+ "_checkedAt": "2026-12-30 00:29",
+ "_force": true,
+ "cardsAsOf": "2026-12-30 00:29",
+ "cardsError": "",
  "_counts": {
   "titles": 38,
   "fetched": 38,
-  "failed": 1
+  "failed": 0
  },
- "_fails": [
-  {
-   "title": "#cite note-:3-2",
-   "reason": "未过挑战/无 infobox"
-  }
- ],
  "cards": {
   "卫星互联网技术试验卫星一号": {
    "revid": 0,
@@ -892,6 +886,17 @@
     "国际卫星标识符": "2026-211K",
     "NORAD": "100711"
    }
+  },
+  "#cite note-:3-2": {
+   "revid": 0,
+   "ts": "",
+   "hash": "85f8e71e3ae76296",
+   "zh": "标题无效",
+   "en": "",
+   "norad": 0,
+   "cospar": "",
+   "parsed": false,
+   "fields": {}
   }
  }
 }

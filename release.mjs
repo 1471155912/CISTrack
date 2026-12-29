@@ -30,7 +30,10 @@ function readVersion() {
 
 const raw = process.argv[2] || readVersion();
 const VER = raw.replace(/^[Vv]/, '');                 // 只留数字版本（例：1.8.0）
-const ARTIFACT = 'CISTrack_v' + VER + '.html';        // 命名规范：小写 v
+// ★ 819AF8（L2 #17）：快照名带**构建 ID**（UTC YYYYMMDDHHmm）—— 两次构建文件名不同、内容可区分，
+//   标签不可变（不覆盖已发布的快照）。CI 数据班不再调用本脚本（改由本地发版时产快照）。
+const BUILD_ID = new Date().toISOString().replace(/[-:TZ]/g, '').slice(0, 12);
+const ARTIFACT = 'CISTrack_v' + VER + '+' + BUILD_ID + '.html';
 
 if (!fs.existsSync(BUNDLE)) {
   console.error('✗ 找不到构建产物 ' + BUNDLE + '，先跑 node build.mjs');
@@ -56,13 +59,16 @@ console.log('产物 ' + before + ' B → ' + ARTIFACT + '（固定链接 CISTrac
   //   纯数字段 '712'<'713' 亦成立；段内混合形态不存在——一段要么纯数字要么带字母）。
   // ★ 819AF3.1（2026-12-21）：第四段起允许**任意多段**（819AF3.1 = 两段后缀）——
   //   与 BADGE_RE / repo_hygiene ALLOW_ROOT_RE / smoke _VER 同源同修，见 116 行的教训固化。
-  const re = /^CISTrack_v(\d+)\.(\d+)\.(\d+)(?:\.([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?\.html$/;
+  // ★ 819AF8：快照名可带构建 ID（+YYYYMMDDHHmm）。排序键末段加 buildid（新构建 > 旧构建）。
+  const re = /^CISTrack_v(\d+)\.(\d+)\.(\d+)(?:\.([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?(?:\+(\d{12}))?\.html$/;
   const cand = fs.readdirSync(ROOT).filter(function (f) { return re.test(f); }).map(function (f) {
     const m = f.match(re);
-    return { f: f, k: [+m[1], +m[2], +m[3], String(m[4] || '')] };
+    return { f: f, k: [+m[1], +m[2], +m[3], String(m[4] || ''), String(m[5] || '')] };
   }).sort(function (a, b) {
     return (b.k[0] - a.k[0]) || (b.k[1] - a.k[1]) || (b.k[2] - a.k[2]) ||
-           (String(b.k[3]) > String(a.k[3]) ? 1 : String(b.k[3]) < String(a.k[3]) ? -1 : 0);
+           (String(b.k[3]) > String(a.k[3]) ? 1 : String(b.k[3]) < String(a.k[3]) ? -1 : 0) ||
+           // ★ 819AF8：末段比较构建 ID（12 位数字，新构建 > 旧构建）
+           (String(b.k[4] || '') > String(a.k[4] || '') ? 1 : String(b.k[4] || '') < String(a.k[4] || '') ? -1 : 0);
   });
   const drop = cand.slice(2);
   drop.forEach(function (d) {

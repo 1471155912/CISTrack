@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';
-import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir, challengeBannerJs, restoreWindow, minimizeWindow } from './cdp.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'wiki.json');
@@ -57,7 +57,7 @@ const SHARED_PROFILE = sharedProfileDir();
 const HUMAN_WAIT_MS = Number(process.env.CISTRACK_HUMAN_WAIT_MS || 300000);
 
 async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
-  const h = await openBrowser({ profileDir: SHARED_PROFILE, headed: true, tmpRoot: TMPROOT, bootMs: 30000 });
+  const h = await openBrowser({ profileDir: SHARED_PROFILE, headed: true, minimize: true, tmpRoot: TMPROOT, bootMs: 30000 });
   try {
     const { c } = h;
     // 过 WAF：**标题 + 内容探针双判据**（判据细节见 scripts/cdp.mjs `waitContent`）。
@@ -83,17 +83,10 @@ async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
     // 第一轮：短等 —— cf_clearance 仍有效时全自动通过（headed 窗口一闪而过）。
     let w = await waitContent(c, url, commonOpt);
     if (!w.ok) {
-      // 第二轮：注入说明横幅（写在挑战页上，防止"弹了个窗不知道要干嘛"），进入人工等待。
+      // 第二轮：★ 819AF8 先把最小化的窗口还原到前台（否则用户看不到横幅），再注入说明横幅。
+      await restoreWindow(c);
       const humanMin = Math.max(1, Math.round(HUMAN_WAIT_MS / 60000));
-      const banner = '(function(){if(document.getElementById("cistrack-hint"))return "already";'
-        + 'var d=document.createElement("div");d.id="cistrack-hint";'
-        + 'd.style.cssText="position:fixed;top:0;left:0;right:0;z-index:2147483647;'
-        + 'background:#1a6cff;color:#fff;padding:14px 20px;font:15px/1.6 system-ui,sans-serif;'
-        + 'box-shadow:0 2px 10px rgba(0,0,0,.45)";'
-        + 'd.innerHTML="<b>CISTrack 卫星百科数据更新任务</b> — 请在本页完成 Cloudflare 人机验证（通常是一个复选框）。'
-        + '完成后任务会自动继续抓取并关闭本窗口；现在不方便的话什么都不做，约 ' + humanMin
-        + ' 分钟后任务自动放弃，现有数据不受影响。（CISTrack data refresh — please complete the verification above.)";'
-        + 'document.body.appendChild(d);return "injected";})()';
+      const banner = challengeBannerJs(humanMin, 'CISTrack 卫星百科数据更新任务');
       console.log('[fetch_wiki] 挑战页未自动通过 — 已在浏览器窗口顶部显示蓝色说明横幅。'
         + '请在弹出的 Edge 窗口里完成人机验证；本进程最多等 ' + Math.round(HUMAN_WAIT_MS / 1000)
         + ' 秒，超时自动放弃（现有数据保留，CI wiki 看门狗守底）。');

@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot, sweepStale } from './tmproot.mjs';
-import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir, challengeBannerJs, restoreWindow } from './cdp.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'wiki_launches.json');
@@ -28,6 +28,7 @@ const DUMP = process.argv.includes('--dump');
 // V1.9.1（1.4-C）：统一走 scripts/tmproot.mjs —— 本机**自动优先非系统盘**。
 //   （原来的候选顺序把 TEMP 排在前，而本机 TEMP 在 C 盘 → 浏览器 profile 全落 C 盘，
 //     删除又被 safe-delete 守卫改成"移入回收站"→ 只增不减。）
+const HUMAN_WAIT_MS2 = Number(process.env.CISTRACK_HUMAN_WAIT_MS || 300000);
 const TMPROOT = tmpRoot();
 // ★ 2026-12-04：每次跑之前清掉 3 天前的浏览器 profile 残留（实测本机攒到 2.0GB / 87 个）。
 //   只删 `cistrack-cdp-*` 且只删"早于 3 天"的 —— 正常完成的目录早已被 cleanup 删掉，
@@ -143,7 +144,7 @@ async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
   //   等待窗口 30s，并由主流程对这一整年再重试 3 次。
   // ★ 819AF7：共享 profile + headed —— 实测 headless 复用 cookie 仍被 CF 挑战
   //   （12-26/27 发射记录页连续"请稍候…"），与 fetch_wiki 统一可见窗口指纹。
-  const h = await openBrowser({ profileDir: sharedProfileDir(), headed: true, tmpRoot: TMPROOT, bootMs: 30000 });
+  const h = await openBrowser({ profileDir: sharedProfileDir(), headed: true, minimize: true, tmpRoot: TMPROOT, bootMs: 30000 });
   try {
     const { c } = h;
     // 过 WAF：**标题 + 内容探针双判据**（详见 scripts/cdp.mjs `waitContent`；
@@ -154,7 +155,16 @@ async function fetchArticle(url, { timeoutMs = 90000, pollMs = 2000 } = {}) {
       contentProbe: HAS_LAUNCH_TABLE, settleMs: 1500,
     });
     if (!w.ok) {
-      throw new Error('发射记录页未通过 WAF 验证或表格未渲染（title=' + JSON.stringify(w.title) + '）');
+      // ★ 819AF8：窗口最小化时用户看不到横幅 —— 失败即还原到前台 + 横幅 + 人工等待一轮（主流程的逐年重试继续兜底）。
+      await restoreWindow(c);
+      const banner = challengeBannerJs(Math.max(1, Math.round(HUMAN_WAIT_MS2 / 60000)), 'CISTrack 发射记录更新');
+      console.log('[fetch_launch_results] 挑战页未自动通过 — 窗口已还原到前台并显示横幅，最多再等 ' + Math.round(HUMAN_WAIT_MS2 / 1000) + ' 秒。');
+      const w2 = await waitContent(c, url, {
+        tries: 1, waitMs: HUMAN_WAIT_MS2, pollMs: pollMs,
+        contentProbe: HAS_LAUNCH_TABLE, settleMs: 1500,
+        onChallenge: () => { c.ev(banner).catch(() => {}); },
+      });
+      if (!w2.ok) throw new Error('发射记录页未通过 WAF 验证或表格未渲染（title=' + JSON.stringify(w2.title) + '）');
     }
     // 在页面里把每一行拆成「单元格数组」：每格 = { t: 文本, u: 词条链接 }。
     // ★ V1.9.4：改成**保留全部本星座行**（原先只留台账已有的 COSPAR）。

@@ -261,6 +261,9 @@ export async function openBrowser(opt = {}) {
     '--user-data-dir=' + udd,
     '--remote-debugging-port=' + (useFixedPort ? String(opt.port) : '0'),
     '--window-size=1600,1200',
+    // ★ 819AF7b：调用方可注入额外启动参数（如 `--window-position=-32000,-32000`
+    //   把窗口移出屏幕 —— headed 指纹但完全不显示、不抢焦点）。
+    ...(Array.isArray(opt.extraArgs) ? opt.extraArgs : []),
     // ★★ 819AF5 热修（2026-12-21 夜，Turnstile 认证循环的真因）：**默认不再覆盖 UA！**
     //   旧逻辑无条件 `--user-agent=UA 常量`（写死 Chrome/131 Edg/131）。而 Edge 自动更新后
     //   真实版本是 **159**（2026-12-21 实测 ProductVersion 159.0.4402.55）——于是
@@ -328,6 +331,13 @@ export async function openBrowser(opt = {}) {
     await c.ready;
     await c.send('Page.enable');
     await c.send('Runtime.enable');
+    // ★ 819AF8：opt.minimize —— 启动后立即把窗口最小化到任务栏。
+    //   实测（2026-12-30 五组对照）：CF 只惩罚 headless 指纹，「headed 但不可见」
+    //   （最小化/移出屏幕/小窗）全部放行 —— 所以抓取全程可以无窗口干扰。
+    //   cookie 失效时调用方用 restoreWindow() 把窗口还原到前台请用户点验证。
+    if (opt.minimize) {
+      try { await minimizeWindow(c); } catch (e) { /* 最小化失败不致命，退化为可见窗口 */ }
+    }
     return { c, child, cleanup, exe, port };
   } catch (e) {
     cleanup();
@@ -409,6 +419,29 @@ export function challengeBannerJs(humanMin, tag) {
     + '完成后任务会自动继续抓取并关闭本窗口；现在不方便的话什么都不做，约 ' + humanMin
     + ' 分钟后任务自动放弃，现有数据不受影响。（CISTrack data refresh — please complete the verification above.)";'
     + 'document.body.appendChild(d);return "injected";})()';
+}
+
+/** 找到本会话的 page target 并把窗口最小化到任务栏（headed 指纹但不可见，实测 CF 放行）。 */
+export async function minimizeWindow(c) {
+  const tg = await c.send('Target.getTargets');
+  const pg = (tg.targetInfos || []).find(t => t.type === 'page');
+  if (!pg) throw new Error('no page target');
+  const w = await c.send('Browser.getWindowForTarget', { targetId: pg.targetId });
+  await c.send('Browser.setWindowBounds', { windowId: w.windowId, bounds: { windowState: 'minimized' } });
+  return true;
+}
+
+/** 把最小化的窗口还原到前台（cookie 失效请用户点验证时用）。 */
+export async function restoreWindow(c) {
+  try {
+    const tg = await c.send('Target.getTargets');
+    const pg = (tg.targetInfos || []).find(t => t.type === 'page');
+    if (!pg) return false;
+    const w = await c.send('Browser.getWindowForTarget', { targetId: pg.targetId });
+    await c.send('Browser.setWindowBounds', { windowId: w.windowId, bounds: { windowState: 'normal' } });
+    try { await c.send('Page.bringToFront'); } catch (e) { /* 部分通道不支持，无害 */ }
+    return true;
+  } catch (e) { return false; }
 }
 
 /**

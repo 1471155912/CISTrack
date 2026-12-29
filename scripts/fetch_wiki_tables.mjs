@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';
-import { openBrowser, waitContent, sharedProfileDir } from './cdp.mjs';
+import { openBrowser, waitContent, sharedProfileDir, challengeBannerJs, restoreWindow } from './cdp.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, 'data', 'wiki_tables.json');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -73,7 +73,8 @@ const PAGES = [
 //   （cards.asOf 12-19 停更、发射记录页 12-26/27 连续"请稍候…"）；统一 headed 与
 //   fetch_wiki / fetch_wiki_cards 同指纹，bat 串行执行不抢 profile 锁。
 const PROFILE = sharedProfileDir();
-const BROWSER = await openBrowser({ profileDir: PROFILE, headed: true, tmpRoot: TMPROOT, bootMs: 30000 });
+const HUMAN_WAIT_MS = Number(process.env.CISTRACK_HUMAN_WAIT_MS || 300000);
+const BROWSER = await openBrowser({ profileDir: PROFILE, headed: true, minimize: true, tmpRoot: TMPROOT, bootMs: 30000 });
 const { c } = BROWSER;
 const send = (m, p) => c.send(m, p);
 const ev = (e, aw) => c.ev(e, aw);
@@ -224,16 +225,32 @@ for (const [key, url] of PAGES) {
   // 过 Cloudflare：**标题 + 内容探针双判据**（详见 scripts/cdp.mjs 的 waitContent）。
   //   内容探针 = 表头里出现 COSPAR 列 —— 这才是"表真的渲染出来了"。
   //   旧写法只看标题，且只认中文 `请稍候` → 英文挑战页 `Just a moment...` 被当成通过 → 抓空。
+  // 内容探针 = 表头里出现 COSPAR 列 —— 这才是"表真的渲染出来了"。
+  //   旧写法只看标题，且只认中文 `请稍候` → 英文挑战页 `Just a moment...` 被当成通过 → 抓空。
+  const TABLE_PROBE = '(()=>{var ts=[].slice.call(document.querySelectorAll("table"));'
+    + 'for(var i=0;i<ts.length;i++){var h=[].slice.call(ts[i].querySelectorAll("tr"));if(!h.length)continue;'
+    + 'var t=(h[0].innerText||"");if(/COSPAR/i.test(t)&&/发射日期|发射时间/.test(t))return true;}return false;})()';
   const w = await waitContent(c, url, {
     tries: 2,
     // 原实现是 2 轮 × 40 次 × 1500ms = 60s/轮；这里保持同样的量级（waitMs 60000 + 60s 退避）
     waitMs: 60000, pollMs: 1500,
-    contentProbe: '(()=>{var ts=[].slice.call(document.querySelectorAll("table"));'
-      + 'for(var i=0;i<ts.length;i++){var h=[].slice.call(ts[i].querySelectorAll("tr"));if(!h.length)continue;'
-      + 'var t=(h[0].innerText||"");if(/COSPAR/i.test(t)&&/发射日期|发射时间/.test(t))return true;}return false;})()',
+    contentProbe: TABLE_PROBE,
     backoffMs: () => 60000,
     settleMs: 1500,
   });
+  // ★ 819AF8：窗口最小化时用户看不到横幅 —— 失败即还原到前台 + 横幅 + 人工等待一轮。
+  if (!w.ok) {
+    await restoreWindow(c);
+    const banner = challengeBannerJs(Math.max(1, Math.round(HUMAN_WAIT_MS / 60000)), 'CISTrack 卫星百科表格更新');
+    console.log('[fetch_wiki_tables] 挑战页未自动通过 — 窗口已还原到前台并显示横幅，最多再等 '
+      + Math.round(HUMAN_WAIT_MS / 1000) + ' 秒。');
+    const w2 = await waitContent(c, url, {
+      tries: 1, waitMs: HUMAN_WAIT_MS, pollMs: 1500,
+      contentProbe: TABLE_PROBE, settleMs: 1500,
+      onChallenge: () => { c.ev(banner).catch(() => {}); },
+    });
+    if (w2.ok) w.ok = true;
+  }
   if (!w.ok) {
     console.log('!! ' + key + ' 词条两次都没通过验证（title=' + JSON.stringify(w.title) + '）—— **保留旧数据**（不写空）');
     DROPPED.push({ key: key, cospar: '', name: '', reason: '整页未过挑战（title=' + w.title + '）' });
