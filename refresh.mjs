@@ -679,6 +679,9 @@ if (CAT_SRC.text) {
 
 // ---- 逐星座合并四个来源 ----
 const report = {};
+// ★ 2027-01-01：S5「真失败」跨星座累计。结果导向判定在循环**外**，而 `ommErr` 是循环内的
+//   `let`——直接引用会 ReferenceError（2027-01-01 本机 celestrak gp.php 500 时首曝）。
+let S5_ERR_TOTAL = 0;
 for (const key of ['gw', 'qf']) {
   const file = key === 'gw' ? 'ct_hulianwang.tle' : 'ct_qianfan.tle';
   const old = readTLE(file);
@@ -1023,6 +1026,7 @@ for (const key of ['gw', 'qf']) {
     if ((from.omm || 0) === 0 && ommErr > 0) console.log('             ⚠️ 全部失败：疑似网络/上游不可达 —— 请检查到 celestrak.org 的连通性');
     if (ommTodo.length > OMM_CAP) console.log('             ⚠️ 超过处理上限 ' + OMM_CAP + '，本次有 ' + (ommTodo.length - OMM_CAP) + ' 颗未处理');
   }
+  S5_ERR_TOTAL += ommErr;
 
   // 只保留属于本星座的（名字对得上 **或** 批次白名单点名）
   //   · 名字正则这条防的是 `S2 NAME=GW-` 这类前缀误伤（把别的星座的星捞进来）；
@@ -1256,10 +1260,17 @@ if (NET_ISSUES.length) {
   //   12-11 20:23 实测：S5 批量化之前的逐颗补拉撞限流 → 固定端点一次非 200 → exit 7，
   //   但那轮的数据本身是完整的 —— "某个固定端点在闹脾气"不该丢弃**完整的数据**。
   //   判据（全部通过才降级为告警）：
-  //     ① 两份 TLE 条数 ≥ 400（正常量级 560+/300+，下限留足余量）；
+  //     ① 两份 TLE 条数 ≥ TLE_MIN_N；
   //     ② 最新历元 ≤ STALE_DAYS(3 天)；
   //     ③ S5 真失败 = 0（兜底通路一次都没失败）。
   //   任一不通过 → 维持 exit 7（数据确实不完整，必须人工看）。
+  // ★★ 2027-01-01 修两处自 12-14 起就存在的缺陷（本机 celestrak gp.php 500 时首曝）：
+  //   (a) 原代码引用 `ommErr` —— 它是 `for (const key of ['gw','qf'])` 循环体内的 `let`，
+  //       本段在循环外 ⇒ `NET_ISSUES` 非空时必抛 ReferenceError（exit 1 崩溃，不是 exit 7）。
+  //       修：循环内累加到外层 `S5_ERR_TOTAL`（见该变量注释）。
+  //   (b) 条数阈值写 400，但两份 TLE 从来不到 400（12-14 写下当天实测 gw 280 / qf 280，
+  //       2027-01 为 298 / 280）⇒ intact 恒 false，降级通路从未真正放行过一次。
+  //       修：`TLE_MIN_N = 200`（现量 65%~70%，仍能拦住"被砍半/被清空"）。
   const cntOf = (f) => { try { return readTLE(f).size; } catch (e) { return 0; } };
   // ★ 819AF6：freshOf 从"≤3 天布尔"改为**返回天数**——本机补位分支需要更严的阈值（1.5 天）。
   const freshDaysOf = (f) => {
@@ -1283,16 +1294,19 @@ if (NET_ISSUES.length) {
   //   **本机任务当天推了新鲜 TLE**（工作副本历元 ≤1.5 天），数据实际没有断供，
   //   runner 拿不到增量属预期，不该判红发邮件。
   //   判据（两条路任一通过即视为"数据完整"）：
-  //     ① 正常路：条数 ≥400 ×2 + s1ok（本轮 S1 ≥1 份）+ 历元 ≤3 天 ×2 + ommErr=0；
-  //     ② 补位路：条数 ≥400 ×2 + **历元 ≤1.5 天 ×2**（只有本机当天补位才满足）
-  //        + ommErr=0 —— s1ok 容忍为 false。
+  //     ① 正常路：条数 ≥TLE_MIN_N ×2 + s1ok（本轮 S1 ≥1 份）+ 历元 ≤3 天 ×2 + S5 真失败=0；
+  //     ② 补位路：条数 ≥TLE_MIN_N ×2 + **历元 ≤1.5 天 ×2**（只有本机当天补位才满足）
+  //        —— s1ok 容忍为 false；S5 真失败**不再要求为 0**（2027-01-01 修）：CF/上游 5xx 挡的是
+  //        整条 celestrak.org，S1 与 S5 同源会一起挂，要求 S5=0 等于"上游不能全挂"——把本分支
+  //        要容忍的场景又判红了。防假绿仍靠 1.5 天新鲜度线。
   //   与 12-16 假绿事故的兼容性核对：当年 S1 全失败 + 历元贴线 2.90 天 →
   //   ① s1ok=false ✗、② 2.90 > 1.5 ✗ → 仍 exit 7 响亮失败 ✓（"增量断供且无兜底
   //   必须人工看"的语义原样保留）。
+  const TLE_MIN_N = 200;
   const HOME_FALLBACK_DAYS = 1.5;
-  const intactNormal = gwN >= 400 && qfN >= 400 && s1ok &&
-                       gwD <= STALE_DAYS && qfD <= STALE_DAYS && ommErr === 0;
-  const intactHomeFallback = gwN >= 400 && qfN >= 400 && ommErr === 0 &&
+  const intactNormal = gwN >= TLE_MIN_N && qfN >= TLE_MIN_N && s1ok &&
+                       gwD <= STALE_DAYS && qfD <= STALE_DAYS && S5_ERR_TOTAL === 0;
+  const intactHomeFallback = gwN >= TLE_MIN_N && qfN >= TLE_MIN_N &&
                              gwD <= HOME_FALLBACK_DAYS && qfD <= HOME_FALLBACK_DAYS;
   if (intactNormal || intactHomeFallback) {
     const via = intactNormal
@@ -1306,11 +1320,11 @@ if (NET_ISSUES.length) {
     //   6（include 清单对不上）与 3/4/5/9 仍原样保留（各有独立语义）。
     if (process.exitCode === 7 || process.exitCode === 8) process.exitCode = 0;
   } else {
-    console.error('   结果导向判定：数据**不完整**（gw ' + gwN + '/400、qf ' + qfN + '/400、S1 主源份数 gw=' +
+    console.error('   结果导向判定：数据**不完整**（gw ' + gwN + '/' + TLE_MIN_N + '、qf ' + qfN + '/' + TLE_MIN_N + '、S1 主源份数 gw=' +
       ((report.gw && report.gw.from && report.gw.from.group) || 0) + '/qf=' +
       ((report.qf && report.qf.from && report.qf.from.group) || 0) + '、历元天数 gw=' +
       (isFinite(gwD) ? gwD.toFixed(2) : '∞') + '/qf=' + (isFinite(qfD) ? qfD.toFixed(2) : '∞') +
-      '（补位线 ' + HOME_FALLBACK_DAYS + '）、S5 真失败=' + ommErr + '）→ 维持非零退出。');
+      '（补位线 ' + HOME_FALLBACK_DAYS + '）、S5 真失败=' + S5_ERR_TOTAL + '）→ 维持非零退出。');
     console.error('   已以非零码（7）结束。排查：`curl -sSI "<上面的 URL>"`。');
     if (process.exitCode !== 6) process.exitCode = 7;
   }
