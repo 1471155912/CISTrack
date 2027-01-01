@@ -1610,6 +1610,21 @@ assert('819AF7/819AF8：四个 wiki 抓取脚本统一 headed + minimize + 共�
           });
     } catch (e) { return false; }
   })(), 'cdp.mjs + 4 个抓取脚本');
+// ★ 2027-01-01：窗口"连闪都不闪"—— 用户反馈更新时窗口仍弹出 + 任务栏闪烁。
+//   实测 windowsHide / --start-minimized / Start-Process -WindowStyle Minimized 全被 Edge 无视；
+//   有效组合：① headed 默认 --window-position=-32000,-32000（屏幕上从不出现，visibilityState=hidden）；
+//   ② minimize 后 Win32 原生隐藏（最小化仍留任务栏按钮）；③ restoreWindow 两步还原到屏幕内并 show。
+assert('2027-01-01：headed 启动默认移出屏幕 + minimize 后原生隐藏 + restoreWindow 两步还原到屏幕内',
+  (function () {
+    try {
+      const cdp = lf(fs.readFileSync(B + '/scripts/cdp.mjs', 'utf8'));
+      const ps1 = fs.readFileSync(B + '/scripts/win_edge_visibility.ps1', 'utf8');
+      return /window-position=-32000,-32000/.test(cdp) && /function winEdgeVisibility\(/.test(cdp) &&
+        /winEdgeVisibility\(udd, false\)/.test(cdp) && /winEdgeVisibility\(c\.__profileDir, true\)/.test(cdp) &&
+        /bounds: \{ windowState: 'normal' \}/.test(cdp) && /left: 60, top: 40/.test(cdp) &&
+        /ShowWindow/.test(ps1);
+    } catch (e) { return false; }
+  })(), 'cdp.mjs + win_edge_visibility.ps1');
 var cardsSrc = null;
 assert('819AF8：卡片走批量页内 fetch（种子页过挑战 → 同源 fetch → DOMParser 解析）',
   /async function connect\(\)/.test(cardsSrc || (cardsSrc = lf(fs.readFileSync(B + '/scripts/fetch_wiki_cards.mjs', 'utf8')))) &&

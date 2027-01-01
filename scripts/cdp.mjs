@@ -39,7 +39,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpRoot } from './tmproot.mjs';
 
 // ★★ 819AF5（2026-12-21）：**写死的 UA 常量已删除**（此位置原是 `export const UA =
@@ -261,8 +262,14 @@ export async function openBrowser(opt = {}) {
     '--user-data-dir=' + udd,
     '--remote-debugging-port=' + (useFixedPort ? String(opt.port) : '0'),
     '--window-size=1600,1200',
-    // ★ 819AF7b：调用方可注入额外启动参数（如 `--window-position=-32000,-32000`
-    //   把窗口移出屏幕 —— headed 指纹但完全不显示、不抢焦点）。
+    // ★ 2027-01-01：headed 默认**移出屏幕**。用户反馈更新时窗口仍"跳出来 + 任务栏闪烁" ——
+    //   实测三招全被 Edge 无视（windowsHide / --start-minimized / Start-Process -WindowStyle
+    //   Minimized 均仍 normal 可见）；而 `--window-position` 移出屏幕实测生效：窗口落在
+    //   (-21845,-21845)、document.visibilityState=hidden（等同最小化，CF 放行）。
+    //   屏幕上永不出现；连上 CDP 后再由 winEdgeVisibility() 原生隐藏（顺带移出任务栏）。
+    //   调试要看窗口时传 opt.onscreen=true。
+    ...(headed && !opt.onscreen ? ['--window-position=-32000,-32000'] : []),
+    // ★ 819AF7b：调用方可注入额外启动参数。
     ...(Array.isArray(opt.extraArgs) ? opt.extraArgs : []),
     // ★★ 819AF5 热修（2026-12-21 夜，Turnstile 认证循环的真因）：**默认不再覆盖 UA！**
     //   旧逻辑无条件 `--user-agent=UA 常量`（写死 Chrome/131 Edg/131）。而 Edge 自动更新后
@@ -337,7 +344,11 @@ export async function openBrowser(opt = {}) {
     //   cookie 失效时调用方用 restoreWindow() 把窗口还原到前台请用户点验证。
     if (opt.minimize) {
       try { await minimizeWindow(c); } catch (e) { /* 最小化失败不致命，退化为可见窗口 */ }
+      // ★ 2027-01-01：最小化在任务栏仍留按钮（用户仍看到底边栏闪烁）→ 再原生隐藏（Win32
+      //   ShowWindow SW_HIDE），窗口彻底从屏幕与任务栏消失。等 restoreWindow() 时再 show。
+      winEdgeVisibility(udd, false);
     }
+    c.__profileDir = udd;   // 供 restoreWindow() 找回同一 profile 的窗口
     return { c, child, cleanup, exe, port };
   } catch (e) {
     cleanup();
@@ -431,6 +442,23 @@ export async function minimizeWindow(c) {
   return true;
 }
 
+/**
+ * ★ 2027-01-01：把本会话的 Edge 窗口**原生隐藏/显示**（Win32 ShowWindow，见
+ * scripts/win_edge_visibility.ps1）。只认 cmdline 里带本会话 user-data-dir 的 msedge 进程
+ * （共享 profile 下不会误伤用户自己开的 Edge —— 那些 cmdline 没有我们的 udd 路径）。
+ * 返回受影响的窗口数（字符串）；非 Windows / 失败返回 false（调用方吞掉，不影响抓取）。
+ */
+function winEdgeVisibility(udd, show) {
+  try {
+    if (process.platform !== 'win32') return false;
+    const ps1 = fileURLToPath(new URL('./win_edge_visibility.ps1', import.meta.url));
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1,
+      '-ProfileDir', udd, '-Action', show ? 'show' : 'hide'],
+      { encoding: 'utf8', timeout: 20000, windowsHide: true });
+    return String((r && r.stdout) || '').trim() || false;
+  } catch (e) { return false; }
+}
+
 /** 把最小化的窗口还原到前台（cookie 失效请用户点验证时用）。 */
 export async function restoreWindow(c) {
   try {
@@ -438,7 +466,20 @@ export async function restoreWindow(c) {
     const pg = (tg.targetInfos || []).find(t => t.type === 'page');
     if (!pg) return false;
     const w = await c.send('Browser.getWindowForTarget', { targetId: pg.targetId });
+    const b = w.bounds || {};
+    // ★ 2027-01-01：窗口启动时被移到屏幕外 (-32000) 且被 Win32 隐藏 —— 还原时必须
+    //   ① **分两步**：先把 windowState 设回 normal（实测：Chromium 此时才会自己让窗口可见），
+    //      再单独调用一次设 left/top/width/height —— 同一次带 windowState+坐标会被忽略
+    //      （2027-01-01 实测：单次调用后 bounds 仍是 -21845,-21845）。
+    //   ② 位置给**屏幕内**坐标（否则"还原了"用户还是看不见）。
+    //   ③ 再原生 show 一次兜底（若窗口是 hidden 而 state 已是 normal 时，CDP 叫不回来）。
     await c.send('Browser.setWindowBounds', { windowId: w.windowId, bounds: { windowState: 'normal' } });
+    await c.send('Browser.setWindowBounds', {
+      windowId: w.windowId,
+      bounds: { left: 60, top: 40,
+        width: Math.min(Number(b.width) || 1280, 1400), height: Math.min(Number(b.height) || 850, 950) },
+    });
+    if (c.__profileDir) winEdgeVisibility(c.__profileDir, true);
     try { await c.send('Page.bringToFront'); } catch (e) { /* 部分通道不支持，无害 */ }
     return true;
   } catch (e) { return false; }
