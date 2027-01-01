@@ -5148,10 +5148,18 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
       // ★ 2026-12-13：`>= 2` 在 **1 月**必红 —— 今年档从 1/1 起压入"不晚于今天"的月首，
       //   1 月里只有 1/1 自己（外部调研报告 B2）。节点数与"当前月份"成正比，
       //   写死 2 就是又一种"把当下的样子当恒定事实"。下限 1 才是不变量。
-      nYear.filter(n => n.kind === 'month').length >= 1 &&
-      nYear.filter(n => n.kind === 'month').every(n => new Date(n.ms).getDate() === 1) &&
-      nYear.filter(n => n.kind === 'month')[0].ms === rYear.from &&
-      nYear[nYear.length - 1].kind === 'last',
+      // ★ 2027-01-01：**1 月 1 日当天**连"1 个 month + 1 个 last"都不成立 ——
+      //   netSpanNodes 末端合并规则（与上一节点相差 ≤1 天 → 合并、kind 改 last）把 1/1
+      //   月首节点并入末端，整列只剩 [ {2027-01-01, last} ]（CI 实测）。判据接受两种形态：
+      //     ① 常规：month 节点 ≥1、都是 1 日、首个 = 窗口起点，且末尾是 last；
+      //     ② 年首日合并：整列只有 1 个 last 节点，且它正好落在窗口起点（= 1/1）。
+      (function () {
+        var mn = nYear.filter(n => n.kind === 'month');
+        var last = nYear[nYear.length - 1];
+        if (!last || last.kind !== 'last') return false;
+        var merged = nYear.length === 1 && last.ms === rYear.from;
+        return merged || (mn.length >= 1 && mn.every(n => new Date(n.ms).getDate() === 1) && mn[0].ms === rYear.from);
+      })(),
       JSON.stringify(nYear.map(n => [new Date(n.ms).toISOString().slice(0, 10), n.kind])));
     assert('V1.9.2：**最近3月**档的节点 = **从初始日起每 7 天**一个代表节点 + 末端今天',
       nQtr.filter(n => n.kind === 'week').length >= 8 &&
@@ -5285,8 +5293,13 @@ assert('V1.9.2：右侧留白按"要标几条"动态加宽（否则名称会被�
           var L = k3.netLabels(), lastL = L.filter(function (x) { return x.last; })[0];
           if (!lastL) { k3.netBoth(); bad.push(sp + '/' + who + ' 无末端标签'); return; }
           var texts = k3.netTexts();
+          // ★ 2027-01-01：**纵轴刻度文字不算** —— 今年档在年初（1/1，当年还没发射）末值 = 0，
+          //   纵轴「0」刻度（右对齐画在 x = PL−8、绘图区外）与末端标签「0」同串且相邻 →
+          //   旧判据把它算成"第二处落笔"（CI 2027-01-01 实测 year/gw v=0 hits=2/1）。
+          //   刻度在绘图区外、节点标签一定在区间内（贴左缘的会翻到节点右侧 x+5），用 x ≥ PL 区分。
+          var PLo = k3.netRect().PL;
           var hits = texts.filter(function (o) {
-            return o.t === String(lastL.v) &&
+            return o.t === String(lastL.v) && o.x >= PLo &&
               Math.abs(o.x - lastL.x) < 80 && Math.abs(o.y - lastL.y) < 20;
           });
           // ★ V2.0.0.631：**双星座模式**下两条线可能都停在同一个数（实测 2026-11-07：gw 262 / qf 262），
